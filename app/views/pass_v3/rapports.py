@@ -22,6 +22,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def grille_copil(fig):
+    """Disposition du COPIL : 3 graphiques en haut, répartition par domaine en bas sur toute la largeur,
+    ligne du bas plus haute pour que l'anneau et ses libellés aient de la place."""
+    gs = fig.add_gridspec(2, 3, height_ratios=[1, 1.35])
+    return (fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[0, 2]),
+            fig.add_subplot(gs[1, :]))
+
+
 # ============================================================================
 # CLASSE RAPPORTCOPILVIEWERDIALOG - Rapport COPIL
 # ============================================================================
@@ -103,22 +111,19 @@ class RapportCOPILViewerDialog(QDialog):
         """Génère tous les graphiques du rapport COPIL"""
         ensure_mpl_cache_dir()
         # Créer une grande figure avec 4 sous-graphiques
-        fig = Figure(figsize=(16, 10))
+        fig = Figure(figsize=(16, 12))
         
         # 1. Catégories d'assistance (graphique en barres vertical)
-        ax1 = fig.add_subplot(2, 3, 1)
+        ax1, ax2, ax3, ax4 = grille_copil(fig)
         self.create_categories_chart(ax1)
         
         # 2. Répartition mensuelle (graphique en barres)
-        ax2 = fig.add_subplot(2, 3, 2)
         self.create_monthly_distribution(ax2)
         
         # 3. Anomalies / Évolutions (camembert)
-        ax3 = fig.add_subplot(2, 3, 3)
         self.create_anomalies_evolutions_pie(ax3)
         
         # 4. Répartition par domaine (camembert)
-        ax4 = fig.add_subplot(2, 1, 2)
         self.create_domaines_pie(ax4)
         
         fig.tight_layout()
@@ -332,7 +337,9 @@ class RapportCOPILViewerDialog(QDialog):
         )
 
     def create_domaines_pie(self, ax):
-        """Répartition par domaine : anneau, petits domaines (< 3 %) regroupés dans « Autres »."""
+        """Répartition par domaine : anneau, petits domaines (< 5 %, 6 parts nommées au plus) regroupés dans
+        « Autres ». Les petites parts sont tournées vers la gauche : leurs libellés (une ligne) s'y empilent
+        verticalement au lieu de se toucher en haut, près du titre."""
         results = self.donnees_domaines()
 
         if not results:
@@ -342,14 +349,21 @@ class RapportCOPILViewerDialog(QDialog):
             return
 
         principales, autres_details = regrouper_petites_parts(
-            [(row[0], row[1]) for row in results], seuil_pct=3, max_parts=len(SERIES))
+            [(row[0], row[1]) for row in results], seuil_pct=5, max_parts=6)
         autres_total = sum(nb for _, nb in autres_details)
 
-        labels = [f"{dom}\n({nb})" for dom, nb in principales]
+        labels = [f"{dom} ({nb})" for dom, nb in principales]
         sizes  = [nb for _, nb in principales]
         colors = couleurs_categorielles(len(sizes), avec_autres=bool(autres_details))
 
-        anneau(ax, sizes, colors, labels=labels, labeldistance=1.1, seuil_pct_affiche=3)
+        # Sens horaire, du plus grand au plus petit : les dernières parts (les petites, < 12 %) finissent juste
+        # avant l'angle de départ. On centre ce groupe sur la gauche (180°).
+        total = sum(sizes) or 1
+        angle_petites = sum(nb for nb in sizes if nb * 100.0 / total < 12) * 360.0 / total
+        depart = 180 - angle_petites / 2
+
+        anneau(ax, sizes, colors, labels=labels, labeldistance=1.08, seuil_pct_affiche=4, startangle=depart,
+               radius=1.0)
         ax.set_title('Répartition par domaine', fontsize=13, loc='center')
 
         if autres_details:
@@ -513,11 +527,8 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
             contentlayout.addWidget(label)
             return
 
-        fig = Figure(figsize=(16, 10))
-        ax1 = fig.add_subplot(2, 3, 1)
-        ax2 = fig.add_subplot(2, 3, 2)
-        ax3 = fig.add_subplot(2, 3, 3)
-        ax4 = fig.add_subplot(2, 1, 2)
+        fig = Figure(figsize=(16, 12))
+        ax1, ax2, ax3, ax4 = grille_copil(fig)
 
         helper.create_categories_chart(ax1)
         helper.create_monthly_distribution(ax2)
@@ -529,7 +540,7 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
         helper.ajouter_mention_domaines(fig)
 
         canvas = FigureCanvas(fig)
-        canvas.setMinimumHeight(700)
+        canvas.setMinimumHeight(860)
         contentlayout.addWidget(canvas)
 
 

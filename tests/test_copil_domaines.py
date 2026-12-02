@@ -67,8 +67,8 @@ def test_graphiques_filtres_sur_les_domaines(app_qt, dm_demandes):
 
     assert [t.get_text() for t in axes[0].texts] == ["1"]          # une seule demande (domaine A)
     assert len(axes[1].patches) == 1 and [t.get_text() for t in axes[1].texts] == ["1"]   # janvier seul
-    libelles_camembert = [t.get_text() for t in axes[3].texts if "\n" in t.get_text()]
-    assert libelles_camembert == ["A\n(1)"]
+    libelles_camembert = [t.get_text() for t in axes[3].texts if "(" in t.get_text()]
+    assert libelles_camembert == ["A (1)"]                     # libellé sur une ligne
     assert "Domaines : A" in [t.get_text() for t in fig.texts]
 
 
