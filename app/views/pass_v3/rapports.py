@@ -23,11 +23,19 @@ logger = logging.getLogger(__name__)
 class RapportCOPILViewerDialog(QDialog):
     """Dialogue pour visualiser le rapport COPIL"""
     
-    def __init__(self, datamanager, selected_trimestres, parent=None):
+    def __init__(self, datamanager, selected_trimestres, parent=None, domaines=None, libelles_domaines=None,
+                 generer=True):
+        """`domaines` : identifiants de domaine à inclure (None = id_domaine NULL) ; None = tous les domaines.
+        `libelles_domaines` : libellés affichés dans le titre. `generer=False` : ne construit pas la fenêtre
+        (utilisé par l'onglet COPIL, qui appelle seulement les méthodes de graphiques)."""
         super().__init__(parent)
         self.datamanager = datamanager
         self.selected_trimestres = selected_trimestres
-        
+        self.domaines = None if domaines is None else list(domaines)
+        self.libelles_domaines = list(libelles_domaines or [])
+        if not generer:
+            return
+
         # Titre de la fenêtre
         trim_labels = [f"T{t['q']}/{t['year']}" for t in selected_trimestres]
         titre = " + ".join(trim_labels) if len(trim_labels) <= 3 else f"{len(trim_labels)} trimestres"
@@ -46,6 +54,10 @@ class RapportCOPILViewerDialog(QDialog):
         trim_labels = [f"T{t['q']} {t['year']}" for t in self.selected_trimestres]
         titre_periode = " + ".join(trim_labels)
         
+        texte_domaines = self.texte_domaines()
+        if texte_domaines:
+            titre_periode += f"\n{texte_domaines}"
+
         titlelabel = QLabel(f"TENDANCE DE L'ASSISTANCE PIGC\n{titre_periode}")
         titlelabel.setStyleSheet("font-size: 16px; font-weight: bold; color: #475569; padding: 10px;")
         titlelabel.setAlignment(Qt.AlignCenter)
@@ -105,8 +117,20 @@ class RapportCOPILViewerDialog(QDialog):
         
         fig.tight_layout()
         fig.subplots_adjust(right=0.85)
+        self.ajouter_mention_domaines(fig)
         canvas = FigureCanvas(fig)
         self.scrolllayout.addWidget(canvas)
+
+    def ajouter_mention_domaines(self, fig):
+        """Écrit les domaines retenus en haut à gauche de la figure (repris dans l'export PDF).
+
+        Pas un suptitle : l'export PDF pose puis retire son propre suptitle (période).
+        """
+        texte = self.texte_domaines()
+        if texte:
+            # Place réservée au-dessus des titres des graphiques (le premier tient sur deux lignes).
+            fig.subplots_adjust(top=min(fig.subplotpars.top, 0.89))
+            fig.text(0.01, 0.995, texte, ha='left', va='top', fontsize=10, color='#475569', fontweight='bold')
     
     def get_date_range_for_trimestres(self):
         """Calcule la plage de dates pour les trimestres sélectionnés"""
@@ -131,10 +155,38 @@ class RapportCOPILViewerDialog(QDialog):
             date_ranges.append((start, end))
         
         return date_ranges
-    
-    def create_categories_chart(self, ax):
-        """Graphique des catégories d'assistance — barres verticales colorées comme le modèle COPIL"""
-        date_ranges = self.get_date_range_for_trimestres()
+
+    def filtre_sql(self):
+        """Clause WHERE commune aux graphiques : trimestres sélectionnés et, si demandé, domaines.
+
+        Renvoie (sql, params). Les domaines passent en paramètres ; None désigne les demandes sans domaine.
+        """
+        periodes = " OR ".join(
+            f"(date(d.date_reception) BETWEEN '{start}' AND '{end}')"
+            for start, end in self.get_date_range_for_trimestres()
+        )
+        sql = f"({periodes})"
+        params = ()
+        if self.domaines is not None:
+            ids = [int(x) for x in self.domaines if x is not None]
+            conditions = []
+            if ids:
+                conditions.append(f"d.id_domaine IN ({', '.join('?' * len(ids))})")
+                params = tuple(ids)
+            if None in self.domaines:
+                conditions.append("d.id_domaine IS NULL")
+            sql += f" AND ({' OR '.join(conditions)})" if conditions else " AND 0"
+        return sql, params
+
+    def texte_domaines(self):
+        """« Domaines : OA, OT » quand le rapport est filtré, chaîne vide sinon."""
+        if self.domaines is None:
+            return ""
+        return "Domaines : " + (", ".join(self.libelles_domaines) or "aucun")
+
+    def donnees_categories(self):
+        """Catégories : [(libellé, nombre)], du plus grand au plus petit. None si erreur d'accès à la base."""
+        where_sql, params = self.filtre_sql()
 
         query = """
             SELECT
@@ -142,15 +194,69 @@ class RapportCOPILViewerDialog(QDialog):
                 COUNT(*) as nombre
             FROM demandes d
             LEFT JOIN categories cat ON d.id_categorie = cat.id_categorie
-            WHERE """ + " OR ".join([
-                f"(date(d.date_reception) BETWEEN '{start}' AND '{end}')"
-                for start, end in date_ranges
-            ]) + """
+            WHERE """ + where_sql + """
             GROUP BY cat.libelle_categorie
             ORDER BY nombre DESC
         """
 
-        results = self.datamanager.execute_query(query)
+        return self.datamanager.execute_query(query, params)
+
+    def donnees_mensuelles(self):
+        """Répartition mensuelle : [('AAAA-MM', nombre)] par mois croissant. None si erreur d'accès à la base."""
+        where_sql, params = self.filtre_sql()
+        
+        query = """
+            SELECT 
+                strftime('%Y-%m', d.date_reception) as mois,
+                COUNT(*) as nombre
+            FROM demandes d
+            WHERE """ + where_sql + """
+            GROUP BY mois
+            ORDER BY mois
+        """
+        
+        return self.datamanager.execute_query(query, params)
+
+    def donnees_anomalies_evolutions(self):
+        """Anomalies / Évolutions : [(type, nombre)]. None si erreur d'accès à la base."""
+        where_sql, params = self.filtre_sql()
+
+        query = """
+            SELECT
+                CASE
+                    WHEN nat.libelle_nature LIKE '%volution%' OR nat.libelle_nature LIKE '%Evolution%' THEN 'Évolutions'
+                    ELSE 'Anomalies'
+                END as type,
+                COUNT(*) as nombre
+            FROM demandes d
+            LEFT JOIN natures nat ON d.id_nature = nat.id_nature
+            WHERE """ + where_sql + """
+            AND nat.libelle_nature in ('Anomalie','Evolution')
+            GROUP BY type
+        """
+
+        return self.datamanager.execute_query(query, params)
+
+    def donnees_domaines(self):
+        """Répartition par domaine : [(libellé, nombre)], du plus grand au plus petit. None si erreur d'accès à la base."""
+        where_sql, params = self.filtre_sql()
+
+        query = """
+            SELECT
+                COALESCE(dom.libelle_domaine, 'Non défini') as domaine,
+                COUNT(*) as nombre
+            FROM demandes d
+            LEFT JOIN domaines dom ON d.id_domaine = dom.id_domaine
+            WHERE """ + where_sql + """
+            GROUP BY dom.libelle_domaine
+            ORDER BY nombre DESC
+        """
+
+        return self.datamanager.execute_query(query, params)
+
+    def create_categories_chart(self, ax):
+        """Graphique des catégories d'assistance — barres verticales colorées comme le modèle COPIL"""
+        results = self.donnees_categories()
 
         if results:
             categories = [row[0][:25] for row in results]
@@ -190,20 +296,7 @@ class RapportCOPILViewerDialog(QDialog):
     
     def create_monthly_distribution(self, ax):
         """Répartition mensuelle (barres verticales colorées)"""
-        date_ranges = self.get_date_range_for_trimestres()
-        
-        query = """
-            SELECT 
-                strftime('%Y-%m', d.date_reception) as mois,
-                COUNT(*) as nombre
-            FROM demandes d
-            WHERE """ + " OR ".join([f"(date(d.date_reception) BETWEEN '{start}' AND '{end}')" 
-                                     for start, end in date_ranges]) + """
-            GROUP BY mois
-            ORDER BY mois
-        """
-        
-        results = self.datamanager.execute_query(query)
+        results = self.donnees_mensuelles()
         
         if results:
             mois_labels = []
@@ -236,26 +329,7 @@ class RapportCOPILViewerDialog(QDialog):
     
     def create_anomalies_evolutions_pie(self, ax):
         """Camembert Anomalies / Évolutions avec nombre affiché"""
-        date_ranges = self.get_date_range_for_trimestres()
-
-        query = """
-            SELECT
-                CASE
-                    WHEN nat.libelle_nature LIKE '%volution%' OR nat.libelle_nature LIKE '%Evolution%' THEN 'Évolutions'
-                    ELSE 'Anomalies'
-                END as type,
-                COUNT(*) as nombre
-            FROM demandes d
-            LEFT JOIN natures nat ON d.id_nature = nat.id_nature
-            WHERE (""" + " OR ".join([
-                f"(date(d.date_reception) BETWEEN '{start}' AND '{end}')"
-                for start, end in date_ranges
-            ]) + """)
-            AND nat.libelle_nature in ('Anomalie','Evolution')
-            GROUP BY type
-        """
-
-        results = self.datamanager.execute_query(query)
+        results = self.donnees_anomalies_evolutions()
 
         if not results:
             ax.text(0.5, 0.5, 'Aucune donnée', ha='center', va='center',
@@ -304,23 +378,7 @@ class RapportCOPILViewerDialog(QDialog):
         
     def create_domaines_pie(self, ax):
         """Camembert de répartition par domaine avec regroupement 'Autres' pour les petites portions"""
-        date_ranges = self.get_date_range_for_trimestres()
-
-        query = """
-            SELECT
-                COALESCE(dom.libelle_domaine, 'Non défini') as domaine,
-                COUNT(*) as nombre
-            FROM demandes d
-            LEFT JOIN domaines dom ON d.id_domaine = dom.id_domaine
-            WHERE """ + " OR ".join([
-                f"(date(d.date_reception) BETWEEN '{start}' AND '{end}')"
-                for start, end in date_ranges
-            ]) + """
-            GROUP BY dom.libelle_domaine
-            ORDER BY nombre DESC
-        """
-
-        results = self.datamanager.execute_query(query)
+        results = self.donnees_domaines()
 
         if not results:
             ax.text(0.5, 0.5, 'Aucune donnée', ha='center', va='center',
@@ -511,12 +569,28 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
                          f"{self.data_manager.last_error}")
 
 
-    def _copil_refresh_charts(self, chartarea):
-        ensure_mpl_cache_dir()
-        """Régénère les graphiques COPIL"""
+    def _copil_selection(self):
+        """Rapport COPIL correspondant aux cases cochées (trimestres, domaines).
+
+        Renvoie (aide, None) ou (None, message) si la sélection est incomplète. Sert à l'onglet et aux exports.
+        """
         selected_trimestres = [
-            data for data, cb in self.copil_trim_checkboxes if cb.isChecked()
+            data for data, cb in getattr(self, "copil_trim_checkboxes", []) if cb.isChecked()
         ]
+        if not selected_trimestres:
+            return None, "Veuillez sélectionner au moins un trimestre."
+        domaines, libelles_domaines = self._copil_domaines_selectionnes()
+        if domaines == []:
+            return None, "Veuillez sélectionner au moins un domaine."
+        selected_trimestres.sort(key=lambda x: (x['year'], x['q']))
+        aide = RapportCOPILViewerDialog(self.data_manager, selected_trimestres, self,
+                                        domaines=domaines, libelles_domaines=libelles_domaines,
+                                        generer=False)
+        return aide, None
+
+    def _copil_refresh_charts(self, chartarea):
+        """Régénère les graphiques COPIL"""
+        ensure_mpl_cache_dir()
 
         old_widget = chartarea.widget()
         if old_widget:
@@ -526,16 +600,16 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
         contentlayout = QVBoxLayout(content)
         chartarea.setWidget(content)
 
-        if not selected_trimestres:
-            label = QLabel("Veuillez sélectionner au moins un trimestre.")
+        helper, message = self._copil_selection()
+        # Rapport affiché : l'export Excel reprend exactement ce qui est à l'écran (comme le PDF).
+        self.copil_aide_affichee = helper
+        self.copil_message_affiche = message
+        if helper is None:
+            label = QLabel(message)
             label.setAlignment(Qt.AlignCenter)
             label.setStyleSheet("color: #999; font-size: 13px; padding: 40px;")
             contentlayout.addWidget(label)
             return
-
-        selected_trimestres.sort(key=lambda x: (x['year'], x['q']))
-
-        helper = RapportCOPILViewerDialog(self.data_manager, selected_trimestres, self)
 
         fig = Figure(figsize=(16, 10))
         ax1 = fig.add_subplot(2, 3, 1)
@@ -550,6 +624,7 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
 
         fig.tight_layout()
         fig.subplots_adjust(right=0.85)
+        helper.ajouter_mention_domaines(fig)
 
         canvas = FigureCanvas(fig)
         canvas.setMinimumHeight(700)

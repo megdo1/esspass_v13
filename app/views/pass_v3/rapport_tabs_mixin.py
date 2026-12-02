@@ -108,6 +108,49 @@ class RapportTabsMixin:
         trimcol.addLayout(trimbtnlayout)
         selectorlayout.addLayout(trimcol)
 
+        # -- Domaines (checkboxes, toutes cochées par défaut) --
+        domcol = QVBoxLayout()
+        domcol.setSpacing(2)
+        lbl_dom = QLabel("Domaines :")
+        lbl_dom.setStyleSheet("font-size: 11px; font-weight: bold; color: #0F766E;")
+        domcol.addWidget(lbl_dom)
+
+        dom_scroll = QScrollArea()
+        dom_scroll.setWidgetResizable(True)
+        dom_scroll.setFixedHeight(95)
+        dom_scroll.setMinimumWidth(180)
+        dom_scroll.setStyleSheet("border: 1px solid #ddd; background: white;")
+        dom_content = QWidget()
+        dom_content_layout = QVBoxLayout(dom_content)
+        dom_content_layout.setSpacing(1)
+        dom_content_layout.setContentsMargins(4, 2, 4, 2)
+
+        self.copil_domaine_checkboxes = []
+        for id_domaine, libelle in self._copil_liste_domaines():
+            cb = QCheckBox(libelle)
+            cb.setStyleSheet("font-size: 11px;")
+            cb.setChecked(True)
+            dom_content_layout.addWidget(cb)
+            self.copil_domaine_checkboxes.append((id_domaine, libelle, cb))
+
+        dom_content_layout.addStretch()
+        dom_scroll.setWidget(dom_content)
+        domcol.addWidget(dom_scroll)
+
+        dombtnlayout = QHBoxLayout()
+        dombtnlayout.setSpacing(4)
+        btn_all_d = QPushButton("Tout")
+        btn_none_d = QPushButton("Aucun")
+        for b in [btn_all_d, btn_none_d]:
+            b.setFixedHeight(20)
+            b.setStyleSheet("padding: 0px 6px; font-size: 10px;")
+            dombtnlayout.addWidget(b)
+        btn_all_d.clicked.connect(lambda: [cb.setChecked(True) for _, _, cb in self.copil_domaine_checkboxes])
+        btn_none_d.clicked.connect(lambda: [cb.setChecked(False) for _, _, cb in self.copil_domaine_checkboxes])
+        dombtnlayout.addStretch()
+        domcol.addLayout(dombtnlayout)
+        selectorlayout.addLayout(domcol)
+
         # -- Bouton Actualiser --
         selectorlayout.addStretch()
         btnrefresh = QPushButton("🔄 Actualiser")
@@ -134,6 +177,22 @@ class RapportTabsMixin:
 
         self._copil_update_trimestres()
         self._copil_refresh_charts(chartarea)
+
+    def _copil_liste_domaines(self):
+        """Domaines proposés dans le COPIL : tous ceux de la table (actifs ou non, une ancienne demande peut
+        porter un domaine désactivé), puis « Non défini » (id None) pour les demandes sans domaine."""
+        lignes = self.data_manager.execute_query(
+            "SELECT id_domaine, libelle_domaine FROM domaines ORDER BY libelle_domaine"
+        ) or []
+        return [(row[0], row[1] or "") for row in lignes] + [(None, "Non défini")]
+
+    def _copil_domaines_selectionnes(self):
+        """(identifiants, libellés) des domaines cochés ; (None, []) si tous sont cochés (aucun filtre)."""
+        cases = getattr(self, "copil_domaine_checkboxes", [])
+        coches = [(id_domaine, libelle) for id_domaine, libelle, cb in cases if cb.isChecked()]
+        if len(coches) == len(cases):
+            return None, []
+        return [c[0] for c in coches], [c[1] for c in coches]
 
     def _copil_update_trimestres(self):
         """Met à jour les checkboxes trimestres selon les années cochées"""

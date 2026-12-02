@@ -66,6 +66,9 @@ class RapportExportMixin:
             if self.rapports_selectionnes.get('evolution'):
                 self._export_evolution_to_excel(wb)
 
+            if self.rapports_selectionnes.get('copil'):
+                self._export_copil_to_excel(wb)
+
             wb.save(filepath)
 
             show_info(
@@ -316,6 +319,68 @@ class RapportExportMixin:
         ws.column_dimensions['A'].width = 30
         ws.column_dimensions['B'].width = 20
         ws.column_dimensions['C'].width = 25
+
+    MOIS_COPIL = ['Janv', 'Fév', 'Mars', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc']
+
+    def _export_copil_to_excel(self, wb):
+        """Feuille COPIL : les données des 4 graphiques de l'onglet COPIL, pour la sélection affichée
+        (trimestres et domaines). Le camembert regroupe les petits domaines dans « Autres » : ici, détail complet."""
+        from openpyxl.styles import Font, PatternFill
+
+        ws = wb.create_sheet("📊 COPIL")
+        ws.column_dimensions['A'].width = 40
+        ws.column_dimensions['B'].width = 15
+        ws.column_dimensions['C'].width = 15
+        ws.cell(1, 1, "TENDANCE DE L'ASSISTANCE PIGC").font = Font(bold=True, size=14)
+
+        aide = getattr(self, "copil_aide_affichee", None)
+        if aide is None:
+            message = getattr(self, "copil_message_affiche", None) or "Aucun trimestre sélectionné."
+            ws.cell(3, 1, message)
+            return
+
+        trimestres = " + ".join(f"T{t['q']} {t['year']}" for t in aide.selected_trimestres)
+        ws.cell(2, 1, f"Période : {trimestres}")
+        ws.cell(3, 1, aide.texte_domaines() or "Domaines : tous")
+
+        entete = PatternFill(start_color="607D8B", end_color="607D8B", fill_type="solid")
+
+        def tableau(ligne, titre, colonnes, lignes):
+            ws.cell(ligne, 1, titre).font = Font(bold=True, size=12)
+            ligne += 1
+            for col, libelle in enumerate(colonnes, start=1):
+                cellule = ws.cell(ligne, col, libelle)
+                cellule.font = Font(bold=True, color="FFFFFF")
+                cellule.fill = entete
+            for valeurs in lignes:
+                ligne += 1
+                for col, valeur in enumerate(valeurs, start=1):
+                    ws.cell(ligne, col, valeur)
+            if not lignes:
+                ligne += 1
+                ws.cell(ligne, 1, "Aucune donnée")
+            return ligne + 2
+
+        def avec_pourcentage(lignes):
+            total = sum(n for _, n in lignes)
+            return [(libelle, n, round(n / total * 100, 1) if total else 0) for libelle, n in lignes]
+
+        categories = aide.donnees_categories() or []
+        mensuel = []
+        for mois, nombre in aide.donnees_mensuelles() or []:
+            annee, num = mois.split('-')
+            mensuel.append((f"{self.MOIS_COPIL[int(num) - 1]} {annee}", nombre))
+        anomalies = aide.donnees_anomalies_evolutions() or []
+        domaines = aide.donnees_domaines() or []
+
+        ligne = 5
+        ligne = tableau(ligne, "Catégories d'assistance", ["Catégorie", "Nombre"],
+                        [tuple(r) for r in categories])
+        ligne = tableau(ligne, "Répartition mensuelle", ["Mois", "Nombre"], mensuel)
+        ligne = tableau(ligne, "Anomalies / Évolutions", ["Type", "Nombre", "%"],
+                        avec_pourcentage([tuple(r) for r in anomalies]))
+        tableau(ligne, "Répartition par domaine", ["Domaine", "Nombre", "%"],
+                avec_pourcentage([tuple(r) for r in domaines]))
 
     def export_to_pdf(self):
         ensure_mpl_cache_dir()

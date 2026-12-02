@@ -268,9 +268,6 @@ class LayoutMixin:
         titre = QLabel("📋 Liste des demandes")
         titre.setStyleSheet("font-size: 13px; font-weight: bold; color: #0F2A52; background: transparent;")
         filter_layout.addWidget(titre)
-        astuce = QLabel("double-clic sur une ligne : détail")
-        astuce.setStyleSheet("font-size: 11px; color: #94A3B8; background: transparent;")
-        filter_layout.addWidget(astuce)
         filter_layout.addSpacing(10)
         filter_layout.addWidget(QLabel("Filtres :"))
 
