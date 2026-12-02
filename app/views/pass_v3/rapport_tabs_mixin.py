@@ -665,8 +665,12 @@ class RapportTabsMixin:
 
             fig = Figure(figsize=(14, 8))
 
-            # --- KPIs : tuiles (grand chiffre + libellé discret) ---
-            ax1 = fig.add_subplot(2, 2, 1)
+            # Disposition : bande d'indicateurs compacte en haut à gauche, distribution dessous,
+            # délais par domaine sur toute la hauteur à droite.
+            gs = fig.add_gridspec(2, 2, height_ratios=[0.5, 1])
+
+            # --- KPIs : une ligne de tuiles compactes (chiffre + libellé discret) ---
+            ax1 = fig.add_subplot(gs[0, 0])
             ax1.axis('off')
             taux = f"{nb_realisees / total * 100:.1f}%" if total > 0 else "0%"
             delai = f"{delai_moy:.1f} j" if delai_moy > 0 else "N/A"
@@ -677,23 +681,31 @@ class RapportTabsMixin:
                 ("Taux de réalisation", taux),
                 ("Délai moyen", delai),
             ]
+            # Une seule case, un indicateur par ligne : libellé à gauche, valeur alignée à droite,
+            # lignes séparées par un trait fin
+            x_case, largeur_case, y0, hauteur = 0.0, 0.62, 0.16, 0.82
+            ax1.add_patch(FancyBboxPatch((x_case, y0), largeur_case, hauteur,
+                                         boxstyle='round,pad=0,rounding_size=0.03',
+                                         transform=ax1.transAxes, facecolor='#F8FAFC',
+                                         edgecolor=GRILLE, linewidth=1))
+            pas = hauteur / len(tuiles)
             for k, (libelle, valeur) in enumerate(tuiles):
-                colonne, ligne = k % 3, k // 3
-                x0, y0 = 0.0 + colonne * 0.34, 0.56 - ligne * 0.42
-                ax1.add_patch(FancyBboxPatch((x0, y0), 0.31, 0.36, boxstyle='round,pad=0,rounding_size=0.03',
-                                             transform=ax1.transAxes, facecolor='#F8FAFC',
-                                             edgecolor=GRILLE, linewidth=1))
-                ax1.text(x0 + 0.03, y0 + 0.23, valeur, transform=ax1.transAxes, fontsize=18,
-                         fontweight='bold', color=ENCRE, va='center')
-                ax1.text(x0 + 0.03, y0 + 0.08, libelle, transform=ax1.transAxes, fontsize=9,
+                y = y0 + hauteur - (k + 0.5) * pas
+                if k:
+                    y_trait = y0 + hauteur - k * pas
+                    ax1.plot([x_case + 0.02, x_case + largeur_case - 0.02], [y_trait, y_trait],
+                             transform=ax1.transAxes, color=GRILLE, linewidth=0.8)
+                ax1.text(x_case + 0.03, y, libelle, transform=ax1.transAxes, fontsize=10,
                          color=ENCRE_2, va='center')
+                ax1.text(x_case + largeur_case - 0.03, y, valeur, transform=ax1.transAxes, fontsize=11,
+                         fontweight='bold', color=ENCRE, va='center', ha='right')
             ax1.text(0.0, 0.0, f"Hors calcul : demandes annulées, archivées, hors assistance ou non applicables "
                                f"({metriques['hors_calcul']})",
                      transform=ax1.transAxes, ha='left', va='bottom', fontsize=8, color=ENCRE_2, wrap=True)
             ax1.set_title('Indicateurs')
 
             # --- Délais par domaine ---
-            ax2 = fig.add_subplot(2, 2, (2, 4))
+            ax2 = fig.add_subplot(gs[:, 1])
             domaines = [row[0][:30] for row in results]
             nombres  = [row[1] for row in results]
             delais   = [row[2] if row[2] is not None else 0 for row in results]
@@ -723,7 +735,7 @@ class RapportTabsMixin:
             ax2.tick_params(axis='y', colors=ENCRE)
 
             # --- Distribution des délais ---
-            ax3 = fig.add_subplot(2, 2, 3)
+            ax3 = fig.add_subplot(gs[1, 0])
             if distrib:
                 delais_list = [row[0] if row[0] is not None else 0 for row in distrib]
                 if delais_list:
