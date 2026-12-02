@@ -7,8 +7,20 @@ matplotlib.use("Agg")
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
+import numpy as np
 from PyQt5.QtCore import Qt
 from datetime import datetime
+from app.logic.regroupement_parts import regrouper_petites_parts, LIBELLE_AUTRES
+from matplotlib.patches import FancyBboxPatch, Patch
+from matplotlib.lines import Line2D
+from app.utils.mpl_theme import (
+    theme_rapports, finaliser_axes, etiquette_valeur, anneau, couleurs_categorielles, couleur_texte_sur,
+    COULEUR_SERIE, ENCRE, ENCRE_2, GRILLE, FOND,
+    STATUT_BON, STATUT_BON_FONCE, STATUT_EN_COURS, STATUT_ATTENTION, STATUT_SERIEUX, STATUT_CRITIQUE,
+)
+from app.utils.mpl_theme import appliquer_police
+
+appliquer_police()   # graduations (créées au dessin) dans la police de l'interface
 
 
 class RapportTabsMixin:
@@ -21,10 +33,11 @@ class RapportTabsMixin:
 
         # ── Sélecteur avec checkboxes ─────────────────────────────────────────
         selectorgroup = QGroupBox("Sélection de la période COPIL")
-        selectorgroup.setMaximumHeight(160)
+        # Le titre est dessiné dans le padding (thème global : subcontrol-origin padding) :
+        # garder un padding-top suffisant, sinon il chevauche les libellés « Années », « Trimestres »…
         selectorgroup.setStyleSheet("""
             QGroupBox { font-weight: bold; border: 1px solid #475569;
-                        border-radius: 4px; margin-top: 4px; padding: 6px 8px; }
+                        border-radius: 4px; margin-top: 4px; padding: 28px 8px 6px 8px; }
             QGroupBox::title { color: #475569; font-size: 11px; }
         """)
         selectorlayout = QHBoxLayout()
@@ -49,7 +62,7 @@ class RapportTabsMixin:
 
         self.copil_year_checkboxes = []
         current_year = datetime.now().year
-        for year in range(current_year - 5, current_year + 1):
+        for year in range(current_year, current_year - 6, -1):   # plus récente en haut
             cb = QCheckBox(str(year))
             cb.setStyleSheet("font-size: 11px;")
             cb.setChecked(year == current_year)
@@ -163,7 +176,7 @@ class RapportTabsMixin:
         btnrefresh.clicked.connect(lambda: self._copil_refresh_charts(chartarea))
         selectorlayout.addWidget(btnrefresh, alignment=Qt.AlignVCenter)
 
-        selectorgroup.setMaximumHeight(170)
+        selectorgroup.setMaximumHeight(200)
         selectorgroup.setLayout(selectorlayout)
 
         mainlayout.addWidget(selectorgroup)
@@ -305,63 +318,9 @@ class RapportTabsMixin:
             results = self.data_manager.execute_query(query, (self.date_debut, self.date_fin))
 
         if results:
-            n = len(results)
-            fig_height = max(7, n * 0.4)  # Hauteur dynamique selon le nombre d'items
-            fig = Figure(figsize=(16, fig_height))
-
-            sous_categories = [row[0] for row in results]
-            nombres = [row[1] for row in results]
-            colors = plt.cm.Set3(range(len(sous_categories)))
-
-            ax1 = fig.add_subplot(1, 2, 1)
-
-            if n <= 8:
-                # Camembert avec toutes les catégories
-                vals = nombres
-                labs = sous_categories
-                wedges, texts, autotexts = ax1.pie(
-                    vals, autopct='%1.1f%%', startangle=90,
-                    colors=colors, pctdistance=0.8
-                )
-            else:
-                # Top 10 + "Autres" si trop de catégories
-                sorted_data = sorted(zip(nombres, sous_categories), reverse=True)
-                top10 = sorted_data[:10]
-                autres_total = sum(nb for nb, _ in sorted_data[10:])
-                vals = [nb for nb, _ in top10] + ([autres_total] if autres_total else [])
-                labs = [s for _, s in top10] + (['Autres'] if autres_total else [])
-                wedges, texts, autotexts = ax1.pie(
-                    vals, autopct='%1.1f%%', startangle=90,
-                    colors=plt.cm.Set3(range(len(vals))), pctdistance=0.8
-                )
-
-
-            # Supprimer les labels inline pour éviter les chevauchements
-            for text in texts:
-                text.set_text('')
-
-            # Légende externe — vals et labs sont toujours définis ici
-            ax1.legend(
-                wedges,
-                [f"{s} ({nb})" for nb, s in zip(vals, labs)],
-                loc='upper left',
-                bbox_to_anchor=(-0.3, 1.0),
-                fontsize=6,
-                framealpha=0.8
-            )
-            ax1.set_title('Répartition par sous-catégorie', fontsize=13, fontweight='bold')
-
-            # Barres horizontales avec taille adaptée
-            ax2 = fig.add_subplot(1, 2, 2)
-            ax2.barh(sous_categories, nombres, color=colors)
-            ax2.set_xlabel('Nombre de demandes', fontsize=11)
-            ax2.set_title('Volume par sous-catégorie', fontsize=13, fontweight='bold')
-            ax2.invert_yaxis()
-            for i, nombre in enumerate(nombres):
-                ax2.text(nombre + 0.1, i, f' {nombre}', va='center', fontsize=8, fontweight='bold')
-            ax2.tick_params(axis='y', labelsize=8)
-
-            fig.tight_layout(pad=2.0)
+            fig = self._figure_repartition(
+                [row[0] for row in results], [row[1] for row in results],
+                'Répartition par sous-catégorie', 'Volume par sous-catégorie', 'sous-catégories')
             canvas = FigureCanvas(fig)
             self.sous_categorie_layout.addWidget(canvas)
         else:
@@ -369,6 +328,59 @@ class RapportTabsMixin:
             no_data_label.setStyleSheet("font-size: 14px; color: #999; padding: 50px;")
             no_data_label.setAlignment(Qt.AlignCenter)
             self.sous_categorie_layout.addWidget(no_data_label)
+
+    @theme_rapports
+    def _figure_repartition(self, libelles, nombres, titre_anneau, titre_barres, nom_pluriel, hauteur_min=7):
+        """Anneau (parts < 2 % et au-delà de 8 regroupées dans « Autres ») + barres horizontales (toutes les
+        valeurs, une seule couleur). Commun aux rapports par catégorie et par sous-catégorie."""
+        n = len(libelles)
+        fig = Figure(figsize=(16, max(hauteur_min, n * 0.4)))   # hauteur selon le nombre de barres
+
+        # Anneau : regroupement pour que les pourcentages des parts fines ne se chevauchent pas
+        ax1 = fig.add_subplot(1, 2, 1)
+        parts, detail_autres = regrouper_petites_parts(zip(libelles, nombres))
+        vals = [nb for _, nb in parts]
+        couleurs = couleurs_categorielles(len(vals), avec_autres=bool(detail_autres))
+        wedges, _, autotexts = anneau(ax1, vals, couleurs, autopct='%1.1f%%')
+
+        # Petites parts (< 6 %) consécutives : pourcentage alterné dans l'anneau / à l'extérieur
+        total_parts = sum(vals) or 1
+        dehors = False
+        for wedge, autotext, nb in zip(wedges, autotexts, vals):
+            if nb * 100.0 / total_parts >= 6:
+                dehors = False
+                continue
+            if dehors:
+                angle = np.deg2rad((wedge.theta1 + wedge.theta2) / 2)
+                autotext.set_position((1.14 * np.cos(angle), 1.14 * np.sin(angle)))
+                autotext.set_color(ENCRE_2)
+                autotext.set_fontsize(8)
+            dehors = not dehors
+
+        legende = [f"{lib} ({nb})" for lib, nb in parts]
+        if detail_autres:
+            legende[-1] = f"{LIBELLE_AUTRES} ({vals[-1]}) : {len(detail_autres)} {nom_pluriel}"
+        ax1.legend(wedges, legende, loc='upper left', bbox_to_anchor=(-0.42, 1.0),
+                   fontsize=8, handlelength=0.9, handleheight=0.9)
+        ax1.set_title(titre_anneau)
+
+        # Barres horizontales : toutes les valeurs, une seule série = une seule couleur
+        ax2 = fig.add_subplot(1, 2, 2)
+        positions = range(n)
+        ax2.barh(positions, nombres, height=0.62, color=COULEUR_SERIE)
+        ax2.set_yticks(list(positions))
+        ax2.set_yticklabels(libelles)
+        ax2.invert_yaxis()
+        marge = max(nombres) * 0.01
+        for i, nombre in enumerate(nombres):
+            etiquette_valeur(ax2, nombre + marge, i, str(nombre), va='center', fontsize=8)
+        ax2.set_xlabel('Nombre de demandes')
+        ax2.set_title(titre_barres)
+        finaliser_axes(ax2, grille='x')
+        ax2.tick_params(axis='y', labelsize=8, colors=ENCRE)
+
+        fig.tight_layout(pad=2.0)
+        return fig
 
     def create_rapport_categorie_tab(self):
         """Crée l'onglet rapport par catégorie"""
@@ -386,73 +398,9 @@ class RapportTabsMixin:
         results = self.data_manager.execute_query(query, (self.date_debut, self.date_fin))
 
         if results:
-            n = len(results)
-            fig = Figure(figsize=(16, 7))
-
-            categories = [row[0] for row in results]
-            nombres = [row[1] for row in results]
-            colors = plt.cm.Set3(range(len(categories)))
-
-            ax1 = fig.add_subplot(1, 2, 1)
-
-            if n <= 5:
-                # Peu de catégories : afficher toutes
-                vals = nombres
-                labs = categories
-                wedges, texts, autotexts = ax1.pie(
-                    vals, autopct='%1.1f%%', startangle=90,
-                    colors=colors, pctdistance=0.8
-                )
-            else:
-                # Garder uniquement les catégories top 10 avec >= 3% + regrouper le reste en "Autres"
-                total_global = sum(nombres)
-                sorted_data = sorted(zip(nombres, categories), reverse=True)
-
-                top10 = [(nb, s) for nb, s in sorted_data[:10] if nb / total_global * 100 >= 3]
-                autres_total = sum(nb for nb, s in sorted_data if (nb, s) not in top10)
-
-                vals = [nb for nb, _ in top10] + ([autres_total] if autres_total else [])
-                labs = [s for _, s in top10] + (['Autres'] if autres_total else [])
-
-                wedges, texts, autotexts = ax1.pie(
-                    vals, autopct='%1.1f%%', startangle=90,
-                    colors=plt.cm.Set3(range(len(vals))), pctdistance=0.8
-                )
-
-            # Supprimer les labels inline
-            for text in texts:
-                text.set_text('')
-
-            # Masquer les % trop petits
-            total = sum(vals)
-            for autotext, val in zip(autotexts, vals):
-                if val / total * 100 < 3:
-                    autotext.set_text('')
-                else:
-                    autotext.set_fontsize(8)
-
-            # Légende externe
-            ax1.legend(
-                wedges,
-                [f"{s} ({nb})" for nb, s in zip(vals, labs)],
-                loc='upper left',
-                bbox_to_anchor=(-0.35, 1.0),
-                fontsize=7,
-                framealpha=0.8
-            )
-            ax1.set_title('Répartition par catégorie', fontsize=13, fontweight='bold')
-
-            # Barres horizontales — toutes les catégories
-            ax2 = fig.add_subplot(1, 2, 2)
-            ax2.barh(categories, nombres, color=colors)
-            ax2.set_xlabel('Nombre de demandes', fontsize=11)
-            ax2.set_title('Volume par catégorie', fontsize=13, fontweight='bold')
-            ax2.invert_yaxis()
-            for i, nombre in enumerate(nombres):
-                ax2.text(nombre + 0.3, i, f' {nombre}', va='center', fontsize=9, fontweight='bold')
-            ax2.tick_params(axis='y', labelsize=9)
-
-            fig.tight_layout(pad=2.0)
+            fig = self._figure_repartition(
+                [row[0] for row in results], [row[1] for row in results],
+                'Répartition par catégorie', 'Volume par catégorie', 'catégories', hauteur_min=7)
             canvas = FigureCanvas(fig)
             layout.addWidget(canvas)
         else:
@@ -463,6 +411,7 @@ class RapportTabsMixin:
 
         self.tabs.addTab(tab, "📂 Par catégorie")
 
+    @theme_rapports
     def create_rapport_domaine_tab(self):
         """Crée l'onglet rapport par domaine"""
         tab = QWidget()
@@ -492,45 +441,35 @@ class RapportTabsMixin:
             encours   = [row[3] for row in results]
             aetudier  = [row[4] for row in results]
 
-            x = range(len(domaines))
-            width = 0.6
+            x = list(range(len(domaines)))
+            width = 0.56
+            segments = [
+                ('Réalisées', realisees, STATUT_BON),
+                ('En cours', encours, STATUT_EN_COURS),
+                ('À étudier', aetudier, STATUT_ATTENTION),
+            ]
+            bas = [0] * len(domaines)
+            seuil_etiquette = max([r + e + a for r, e, a in zip(realisees, encours, aetudier)] or [0]) * 0.03
+            for libelle, valeurs, couleur in segments:
+                ax.bar(x, valeurs, width, bottom=bas, label=libelle, color=couleur,
+                       edgecolor=FOND, linewidth=1.5)          # séparation blanche entre segments
+                for i, (v, b) in enumerate(zip(valeurs, bas)):
+                    if v > 0 and v >= seuil_etiquette:   # segment trop fin : chiffre omis (total au-dessus)
+                        ax.text(i, b + v / 2, str(v), ha='center', va='center',
+                                fontweight='semibold', fontsize=9, color=couleur_texte_sur(couleur))
+                bas = [b + v for b, v in zip(bas, valeurs)]
 
-            bars_r = ax.bar(x, realisees, width, label='Réalisées',  color='#4CAF50')
-            bars_e = ax.bar(x, encours,   width, bottom=realisees,   label='En cours',  color='#2196F3')
-            bars_a = ax.bar(x, aetudier,  width,
-                            bottom=[r + e for r, e in zip(realisees, encours)],
-                            label='À étudier', color='#FF9800')
+            marge = max(bas) * 0.015 if bas and max(bas) else 0.3
+            for i, total in enumerate(bas):
+                etiquette_valeur(ax, i, total + marge, str(total), ha='center', va='bottom', color=ENCRE)
 
-            # Afficher le nombre dans chaque segment (seulement si > 0)
-            for i, (r, e, a) in enumerate(zip(realisees, encours, aetudier)):
-                # Segment Réalisées
-                if r > 0:
-                    ax.text(i, r / 2, str(r),
-                            ha='center', va='center',
-                            fontweight='bold', fontsize=9, color='white')
-                # Segment En cours
-                if e > 0:
-                    ax.text(i, r + e / 2, str(e),
-                            ha='center', va='center',
-                            fontweight='bold', fontsize=9, color='white')
-                # Segment À étudier
-                if a > 0:
-                    ax.text(i, r + e + a / 2, str(a),
-                            ha='center', va='center',
-                            fontweight='bold', fontsize=9, color='white')
-                # Total au-dessus de la barre
-                total = r + e + a
-                ax.text(i, total + 0.3, str(total),
-                        ha='center', va='bottom',
-                        fontweight='bold', fontsize=9, color='black')
-
-            ax.set_xlabel('Domaines', fontsize=12, fontweight='bold')
-            ax.set_ylabel('Nombre de demandes', fontsize=12, fontweight='bold')
-            ax.set_title('Situation des demandes par domaine', fontsize=14, fontweight='bold')
+            ax.set_ylabel('Nombre de demandes')
+            ax.set_title('Situation des demandes par domaine')
             ax.set_xticks(x)
             ax.set_xticklabels(domaines, rotation=45, ha='right')
-            ax.legend()
-            ax.grid(axis='y', alpha=0.3)
+            ax.legend(loc='upper right', ncol=3, handlelength=0.9, handleheight=0.9)
+            finaliser_axes(ax, grille='y')
+            ax.tick_params(axis='x', colors=ENCRE)
 
             fig.tight_layout()
             canvas = FigureCanvas(fig)
@@ -543,6 +482,7 @@ class RapportTabsMixin:
 
         self.tabs.addTab(tab, "🏢 Par domaine")
 
+    @theme_rapports
     def create_rapport_nature_tab(self):
         """Crée l'onglet rapport par nature"""
         tab = QWidget()
@@ -568,18 +508,22 @@ class RapportTabsMixin:
             natures = [row[0][:30] for row in results]
             nombres = [row[1] for row in results]
 
-            colors = plt.cm.Paired(range(len(natures)))
-            bars = ax.barh(natures, nombres, color=colors)
-
-            for i, bar in enumerate(bars):
+            positions = list(range(len(natures)))
+            epaisseur = 0.56 if len(natures) > 4 else 0.32    # peu de natures : barres fines, pas des pavés
+            bars = ax.barh(positions, nombres, height=epaisseur, color=COULEUR_SERIE)
+            ax.set_yticks(positions)
+            ax.set_yticklabels(natures)
+            marge = max(nombres) * 0.01
+            for bar in bars:
                 width = bar.get_width()
-                ax.text(width, bar.get_y() + bar.get_height() / 2,
-                        f'{int(width)}', ha='left', va='center', fontweight='bold')
+                etiquette_valeur(ax, width + marge, bar.get_y() + bar.get_height() / 2,
+                                 f'{int(width)}', ha='left', va='center')
 
-            ax.set_xlabel('Nombre de demandes', fontsize=12, fontweight='bold')
-            ax.set_title('Répartition par nature', fontsize=14, fontweight='bold')
+            ax.set_xlabel('Nombre de demandes')
+            ax.set_title('Répartition par nature')
             ax.invert_yaxis()
-            ax.grid(axis='x', alpha=0.3)
+            finaliser_axes(ax, grille='x')
+            ax.tick_params(axis='y', colors=ENCRE)
 
             fig.tight_layout()
 
@@ -596,6 +540,7 @@ class RapportTabsMixin:
 
         self.tabs.addTab(tab, "🔍 Par nature")
 
+    @theme_rapports
     def create_rapport_evolution_tab(self):
         """Crée l'onglet évolutions"""
         tab = QWidget()
@@ -619,19 +564,20 @@ class RapportTabsMixin:
 
             etats = [row[0] for row in results]
             nombres = [row[1] for row in results]
-            total = sum(nombres)
 
-            # Couleurs par état — Annulée en rouge
+            # Couleurs par état (statuts) — Annulée en rouge
             colors = []
             for e in etats:
                 if 'nnul' in e:          # Annulée / Annulé
-                    colors.append('#F44336')
+                    colors.append(STATUT_CRITIQUE)
                 elif 'Réalis' in e or 'Traité' in e or 'Traite' in e:
-                    colors.append('#4CAF50')
+                    colors.append(STATUT_BON)
+                elif 'Ferm' in e:
+                    colors.append(STATUT_BON_FONCE)
                 elif 'cours' in e:
-                    colors.append('#2196F3')
+                    colors.append(STATUT_EN_COURS)
                 else:
-                    colors.append('#FF9800')
+                    colors.append(STATUT_ATTENTION)
 
             # autopct personnalisé : affiche % ET nombre
             def make_autopct(values):
@@ -640,23 +586,8 @@ class RapportTabsMixin:
                     return f'{pct:.1f}%\n({absolute})'
                 return autopct
 
-            wedges, texts, autotexts = ax.pie(
-                nombres,
-                autopct=make_autopct(nombres),
-                startangle=90,
-                colors=colors,
-                pctdistance=0.75
-            )
-
-            # Supprimer labels inline, utiliser légende externe
-            for text in texts:
-                text.set_text('')
-
-            # Style des pourcentages + nombres
-            for autotext in autotexts:
-                autotext.set_color('white')
-                autotext.set_fontweight('bold')
-                autotext.set_fontsize(9)
+            wedges, texts, autotexts = anneau(ax, nombres, colors, autopct=make_autopct(nombres),
+                                              libelle_centre='évolutions')
 
             # Légende externe avec état + nombre
             ax.legend(
@@ -664,11 +595,10 @@ class RapportTabsMixin:
                 [f"{e} ({n})" for e, n in zip(etats, nombres)],
                 loc='upper left',
                 bbox_to_anchor=(-0.25, 1.0),
-                fontsize=9,
-                framealpha=0.8
+                handlelength=0.9, handleheight=0.9,
             )
 
-            ax.set_title('État des évolutions demandées', fontsize=14, fontweight='bold')
+            ax.set_title('État des évolutions demandées')
             fig.tight_layout(pad=2.0)
 
             canvas = FigureCanvas(fig)
@@ -681,6 +611,7 @@ class RapportTabsMixin:
 
         self.tabs.addTab(tab, "📈 Évolutions")
 
+    @theme_rapports
     def create_rapport_metriques_tab(self):
         """Crée l'onglet métriques de délais"""
         tab = QWidget()
@@ -734,46 +665,62 @@ class RapportTabsMixin:
 
             fig = Figure(figsize=(14, 8))
 
-            # --- KPIs ---
+            # --- KPIs : tuiles (grand chiffre + libellé discret) ---
             ax1 = fig.add_subplot(2, 2, 1)
             ax1.axis('off')
-            kpi_text  = "INDICATEURS CLÉS\n\n"
-            kpi_text += f"Total demandes : {total}\n"
-            kpi_text += f"Demandes réalisées : {nb_realisees}\n"
-            kpi_text += f"Demandes en cours : {metriques['en_cours']}\n"
-            if total > 0:
-                kpi_text += f"Taux de réalisation : {nb_realisees / total * 100:.1f}%\n"
-            else:
-                kpi_text += "Taux de réalisation : 0%\n"
-            kpi_text += f"Délai moyen : {delai_moy:.1f} jours" if delai_moy > 0 else "Délai moyen : N/A"
-            ax1.text(0.5, 0.5, kpi_text, ha='center', va='center', fontsize=13,
-                     bbox=dict(boxstyle='round', facecolor='#E8F5E9', alpha=0.8))
-            ax1.text(0.5, 0.0, f"Hors calcul : demandes annulées, archivées, hors assistance ou non applicables "
+            taux = f"{nb_realisees / total * 100:.1f}%" if total > 0 else "0%"
+            delai = f"{delai_moy:.1f} j" if delai_moy > 0 else "N/A"
+            tuiles = [
+                ("Total demandes", f"{total}"),
+                ("Réalisées", f"{nb_realisees}"),
+                ("En cours", f"{metriques['en_cours']}"),
+                ("Taux de réalisation", taux),
+                ("Délai moyen", delai),
+            ]
+            for k, (libelle, valeur) in enumerate(tuiles):
+                colonne, ligne = k % 3, k // 3
+                x0, y0 = 0.0 + colonne * 0.34, 0.56 - ligne * 0.42
+                ax1.add_patch(FancyBboxPatch((x0, y0), 0.31, 0.36, boxstyle='round,pad=0,rounding_size=0.03',
+                                             transform=ax1.transAxes, facecolor='#F8FAFC',
+                                             edgecolor=GRILLE, linewidth=1))
+                ax1.text(x0 + 0.03, y0 + 0.23, valeur, transform=ax1.transAxes, fontsize=18,
+                         fontweight='bold', color=ENCRE, va='center')
+                ax1.text(x0 + 0.03, y0 + 0.08, libelle, transform=ax1.transAxes, fontsize=9,
+                         color=ENCRE_2, va='center')
+            ax1.text(0.0, 0.0, f"Hors calcul : demandes annulées, archivées, hors assistance ou non applicables "
                                f"({metriques['hors_calcul']})",
-                     ha='center', va='bottom', fontsize=8, color='#64748B', wrap=True)
-            ax1.set_title('Indicateurs', fontsize=12, fontweight='bold')
+                     transform=ax1.transAxes, ha='left', va='bottom', fontsize=8, color=ENCRE_2, wrap=True)
+            ax1.set_title('Indicateurs')
 
             # --- Délais par domaine ---
             ax2 = fig.add_subplot(2, 2, (2, 4))
             domaines = [row[0][:30] for row in results]
             nombres  = [row[1] for row in results]
             delais   = [row[2] if row[2] is not None else 0 for row in results]
-            colors   = ['#F44336' if d > 15 else '#FF9800' if d > 7 else '#4CAF50' for d in delais]
-            bars = ax2.barh(domaines, delais, color=colors)
+            colors   = [STATUT_CRITIQUE if d > 15 else STATUT_SERIEUX if d > 7 else STATUT_BON for d in delais]
+            positions = list(range(len(domaines)))
+            bars = ax2.barh(positions, delais, height=0.56, color=colors)
+            ax2.set_yticks(positions)
+            ax2.set_yticklabels(domaines)
             if delai_moy > 0:
-                ax2.axvline(x=delai_moy, color='red', linestyle='--', linewidth=2,
-                            label=f'Délai moyen {delai_moy:.1f}j')
-            for bar, delai, nb in zip(bars, delais, nombres):
+                ax2.axvline(x=delai_moy, color=ENCRE, linestyle='-', linewidth=1.2)
+            for bar, delai_d, nb in zip(bars, delais, nombres):
                 width = bar.get_width()
-                ax2.text(max(width + 0.2, 0.3),
-                         bar.get_y() + bar.get_height() / 2,
-                         f'{delai:.1f}j  ({nb} dem.)',
-                         ha='left', va='center', fontweight='bold', fontsize=9)
-            ax2.set_xlabel('Délai moyen (jours)', fontsize=12, fontweight='bold')
-            ax2.set_title('Délais moyens de traitement par domaine', fontsize=14, fontweight='bold')
+                etiquette_valeur(ax2, max(width + 0.2, 0.3), bar.get_y() + bar.get_height() / 2,
+                                 f'{delai_d:.1f} j  ({nb} dem.)', ha='left', va='center',
+                                 bbox=dict(facecolor=FOND, edgecolor='none', pad=1.5))
+            ax2.set_xlabel('Délai moyen (jours)')
+            ax2.set_title('Délais moyens de traitement par domaine')
             ax2.invert_yaxis()
-            ax2.legend()
-            ax2.grid(axis='x', alpha=0.3)
+            # Légende : seuils de couleur + ligne du délai moyen
+            poignees = [Patch(color=STATUT_BON, label='≤ 7 j'), Patch(color=STATUT_SERIEUX, label='8 à 15 j'),
+                        Patch(color=STATUT_CRITIQUE, label='> 15 j')]
+            if delai_moy > 0:
+                poignees.append(Line2D([0], [0], color=ENCRE, linewidth=1.2, label=f'Délai moyen {delai_moy:.1f} j'))
+            ax2.legend(handles=poignees, loc='upper center', bbox_to_anchor=(0.5, -0.09), ncol=len(poignees),
+                       handlelength=1.2)
+            finaliser_axes(ax2, grille='x')
+            ax2.tick_params(axis='y', colors=ENCRE)
 
             # --- Distribution des délais ---
             ax3 = fig.add_subplot(2, 2, 3)
@@ -783,22 +730,17 @@ class RapportTabsMixin:
                     n_bins = min(20, len(set(delais_list)))
                     counts, bins, patches = ax3.hist(
                         delais_list, bins=n_bins,
-                        color='#2196F3', alpha=0.7, edgecolor='black'
+                        color=COULEUR_SERIE, edgecolor=FOND, linewidth=1
                     )
                     for count, patch in zip(counts, patches):
                         if count > 0:
-                            ax3.text(
-                                patch.get_x() + patch.get_width() / 2,
-                                patch.get_height() + 0.1,
-                                str(int(count)),
-                                ha='center', va='bottom',
-                                fontsize=8, fontweight='bold', color='#1565C0'
-                            )
-                    ax3.set_xlabel('Délai (jours)', fontsize=10)
-                    ax3.set_ylabel('Nombre de demandes', fontsize=10)
-                    ax3.set_title(f'Distribution des délais ({len(delais_list)} demandes traitées)',
-                                  fontsize=12, fontweight='bold')
-                    ax3.grid(axis='y', alpha=0.3)
+                            etiquette_valeur(ax3, patch.get_x() + patch.get_width() / 2,
+                                             patch.get_height() + 0.1, str(int(count)),
+                                             ha='center', va='bottom', fontsize=8)
+                    ax3.set_xlabel('Délai (jours)')
+                    ax3.set_ylabel('Nombre de demandes')
+                    ax3.set_title(f'Distribution des délais ({len(delais_list)} demandes traitées)', fontsize=12)
+                    finaliser_axes(ax3, grille='y')
 
             fig.tight_layout()
             canvas = FigureCanvas(fig)

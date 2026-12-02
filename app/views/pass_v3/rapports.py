@@ -12,6 +12,11 @@ from app.utils.mpl_cache import ensure_mpl_cache_dir
 from app.utils.ui_helpers import show_info, show_warning
 from app.views.pass_v3.rapport_tabs_mixin import RapportTabsMixin
 from app.views.pass_v3.rapport_export_mixin import RapportExportMixin
+from app.logic.regroupement_parts import regrouper_petites_parts, LIBELLE_AUTRES
+from app.utils.mpl_theme import (
+    theme_rapports, finaliser_axes, etiquette_valeur, anneau, couleurs_categorielles,
+    SERIES, COULEUR_SERIE, GRIS_AUTRES, ENCRE_2, GRILLE,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -93,6 +98,7 @@ class RapportCOPILViewerDialog(QDialog):
         mainlayout.addLayout(buttonslayout)
     
     @busy_cursor_no_args
+    @theme_rapports
     def generate_reports(self):
         """Génère tous les graphiques du rapport COPIL"""
         ensure_mpl_cache_dir()
@@ -116,7 +122,7 @@ class RapportCOPILViewerDialog(QDialog):
         self.create_domaines_pie(ax4)
         
         fig.tight_layout()
-        fig.subplots_adjust(right=0.85)
+        fig.subplots_adjust(right=0.85, top=min(fig.subplotpars.top, 0.92))
         self.ajouter_mention_domaines(fig)
         canvas = FigureCanvas(fig)
         self.scrolllayout.addWidget(canvas)
@@ -255,209 +261,104 @@ class RapportCOPILViewerDialog(QDialog):
         return self.datamanager.execute_query(query, params)
 
     def create_categories_chart(self, ax):
-        """Graphique des catégories d'assistance — barres verticales colorées comme le modèle COPIL"""
+        """Catégories d'assistance : barres verticales d'une seule couleur (une seule série)."""
         results = self.donnees_categories()
 
         if results:
             categories = [row[0][:25] for row in results]
             nombres    = [row[1] for row in results]
 
-            # Palette de couleurs variées comme le modèle de référence
-            palette = [
-                '#4472C4', '#ED7D31', '#A9D18E', '#FFC000', '#5B9BD5',
-                '#70AD47', '#FF0000', '#002060', '#92D050', '#0070C0',
-                '#7030A0', '#C00000', '#FF6600', '#00B050', '#843C0C'
-            ]
-            colors = [palette[i % len(palette)] for i in range(len(categories))]
-
-            bars = ax.bar(range(len(categories)), nombres, color=colors,
-                          alpha=0.85, edgecolor='white', linewidth=0.5)
-
-            # Valeur au-dessus de chaque barre
+            bars = ax.bar(range(len(categories)), nombres, width=0.62, color=COULEUR_SERIE)
+            marge = max(nombres) * 0.02
             for bar, nombre in zip(bars, nombres):
-                height = bar.get_height()
-                ax.text(bar.get_x() + bar.get_width() / 2, height + 0.5,
-                        str(nombre),
-                        ha='center', va='bottom',
-                        fontweight='bold', fontsize=8)
+                etiquette_valeur(ax, bar.get_x() + bar.get_width() / 2, bar.get_height() + marge,
+                                 str(nombre), ha='center', va='bottom', fontsize=8)
 
-            # Labels en dessous des barres, inclinés comme le modèle
             ax.set_xticks(range(len(categories)))
-            ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=7)
+            ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=8)
 
             trim_labels = " + ".join([f"T{t['q']}/{t['year']}" for t in self.selected_trimestres])
-            ax.set_title(f"Catégories d'assistance\n{trim_labels}",
-                         fontsize=11, fontweight='bold')
-            ax.set_ylabel('Nombre de demandes', fontsize=9)
-            ax.grid(axis='y', alpha=0.3, linestyle='--')
-            ax.spines['top'].set_visible(False)
-            ax.spines['right'].set_visible(False)
+            ax.set_title(f"Catégories d'assistance\n{trim_labels}", fontsize=11)
+            ax.set_ylabel('Nombre de demandes')
+            finaliser_axes(ax, grille='y')
+            ax.tick_params(axis='x', labelsize=8)
 
-    
     def create_monthly_distribution(self, ax):
-        """Répartition mensuelle (barres verticales colorées)"""
+        """Répartition mensuelle : colonnes d'une seule couleur."""
         results = self.donnees_mensuelles()
-        
+
         if results:
-            mois_labels = []
-            nombres = []
-            for row in results:
-                year_month = row[0]
-                year, month = year_month.split('-')
-                mois_names = ['Janv', 'Fév', 'Mars', 'Avr', 'Mai', 'Juin', 
-                              'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc']
-                mois_label = mois_names[int(month) - 1]
-                mois_labels.append(mois_label)
-                nombres.append(row[1])
-            
-            # Couleurs variées pour chaque mois
-            colors = ['#2196F3', '#FFC107', '#4CAF50', '#9C27B0', '#FF9800', '#00BCD4',
-                      '#E91E63', '#FF5722', '#8BC34A', '#795548', '#CDDC39', '#607D8B']
-            colors = colors[:len(mois_labels)]
-            
-            bars = ax.bar(mois_labels, nombres, color=colors, alpha=0.7, edgecolor='black')
-            
-            # Afficher les valeurs
+            mois_names = ['Janv', 'Fév', 'Mars', 'Avr', 'Mai', 'Juin',
+                          'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc']
+            mois_labels = [mois_names[int(row[0].split('-')[1]) - 1] for row in results]
+            nombres = [row[1] for row in results]
+
+            bars = ax.bar(range(len(mois_labels)), nombres, width=0.62, color=COULEUR_SERIE)
+            marge = max(nombres) * 0.02
             for bar, nombre in zip(bars, nombres):
-                height = bar.get_height()
-                ax.text(bar.get_x() + bar.get_width() / 2, height + 1,
-                        str(nombre), ha='center', va='bottom', fontweight='bold', fontsize=9)
-            
-            ax.set_ylabel('Nombre de demandes', fontsize=10)
-            ax.set_title('Répartition mensuelle', fontsize=12, fontweight='bold')
-            ax.grid(axis='y', alpha=0.3)
-    
+                etiquette_valeur(ax, bar.get_x() + bar.get_width() / 2, bar.get_height() + marge,
+                                 str(nombre), ha='center', va='bottom')
+
+            ax.set_xticks(range(len(mois_labels)))
+            ax.set_xticklabels(mois_labels)
+            ax.set_ylabel('Nombre de demandes')
+            ax.set_title('Répartition mensuelle', fontsize=11)
+            ax.set_ylim(0, max(nombres) * 1.15)   # place pour les valeurs sous le titre
+            finaliser_axes(ax, grille='y')
+
+    # Couleur fixe par type (la couleur suit l'entité, pas son rang)
+    COULEURS_ANOMALIES_EVOLUTIONS = {'Anomalies': SERIES[0], 'Évolutions': SERIES[1]}
+
     def create_anomalies_evolutions_pie(self, ax):
-        """Camembert Anomalies / Évolutions avec nombre affiché"""
+        """Anomalies / Évolutions : anneau avec total au centre."""
         results = self.donnees_anomalies_evolutions()
 
         if not results:
+            ax.axis('off')
             ax.text(0.5, 0.5, 'Aucune donnée', ha='center', va='center',
-                    transform=ax.transAxes, fontsize=12)
+                    transform=ax.transAxes, fontsize=11, color=ENCRE_2)
+            ax.set_title('Anomalies / Évolutions', fontsize=11)
             return
 
-        labels = [row[0] for row in results]
         sizes  = [row[1] for row in results]
         total  = sum(sizes)
-        colors = ['#2196F3', '#F44336']
+        colors = [self.COULEURS_ANOMALIES_EVOLUTIONS.get(row[0], GRIS_AUTRES) for row in results]
 
-        # Label avec nom + nombre + pourcentage
-        labels_avec_nb = [f"{row[0]}\n({row[1]})" for row in results]
-
-        wedges, texts, autotexts = ax.pie(
-            sizes,
-            labels=labels_avec_nb,
-            autopct=lambda pct: f'{pct:.0f}%',
-            colors=colors,
-            startangle=90,
-            pctdistance=0.6,
-            textprops={'fontsize': 11, 'fontweight': 'bold'}
-        )
-
-        for autotext in autotexts:
-            autotext.set_fontweight('bold')
-            autotext.set_fontsize(12)
-            autotext.set_color('white')
-
-        for text in texts:
-            text.set_fontsize(10)
-            text.set_fontweight('bold')
-
-        ax.set_title('Anomalies / Évolutions', fontsize=12, fontweight='bold')
-
-        # Légende avec total
+        anneau(ax, sizes, colors)
+        ax.set_title('Anomalies / Évolutions', fontsize=11)
         ax.legend(
-            [f"{row[0]} : {row[1]} ({row[1]/total*100:.0f}%)" for row in results],
-            loc='lower center',
-            bbox_to_anchor=(0.5, -0.15),
-            fontsize=9,
-            frameon=True
+            [f"{row[0]} : {row[1]} ({row[1] / total * 100:.0f}%)" for row in results],
+            loc='upper center', bbox_to_anchor=(0.5, 0.0), ncol=2, handlelength=0.9,
         )
 
-    
-        
     def create_domaines_pie(self, ax):
-        """Camembert de répartition par domaine avec regroupement 'Autres' pour les petites portions"""
+        """Répartition par domaine : anneau, petits domaines (< 3 %) regroupés dans « Autres »."""
         results = self.donnees_domaines()
 
         if not results:
+            ax.axis('off')
             ax.text(0.5, 0.5, 'Aucune donnée', ha='center', va='center',
-                    transform=ax.transAxes, fontsize=12)
+                    transform=ax.transAxes, fontsize=11, color=ENCRE_2)
             return
 
-        total = sum(row[1] for row in results)
+        principales, autres_details = regrouper_petites_parts(
+            [(row[0], row[1]) for row in results], seuil_pct=3, max_parts=len(SERIES))
+        autres_total = sum(nb for _, nb in autres_details)
 
-        # Seuil : regrouper les portions < 3% dans "Autres"
-        seuil = 0.03
-        principales = []
-        autres_total = 0
+        labels = [f"{dom}\n({nb})" for dom, nb in principales]
+        sizes  = [nb for _, nb in principales]
+        colors = couleurs_categorielles(len(sizes), avec_autres=bool(autres_details))
 
-        for row in results:
-            domaine, nombre = row[0], row[1]
-            if nombre / total >= seuil:
-                principales.append((domaine, nombre))
-            else:
-                autres_total += nombre
+        anneau(ax, sizes, colors, labels=labels, labeldistance=1.1, seuil_pct_affiche=3)
+        ax.set_title('Répartition par domaine', fontsize=13, loc='center')
 
-        if autres_total > 0:
-            principales.append(('Autres', autres_total))
-
-        labels = [f"{row[0]}\n({row[1]})" for row in principales]
-        sizes  = [row[1] for row in principales]
-
-        # Palette de couleurs
-        palette = [
-            '#4472C4', '#ED7D31', '#A9D18E', '#FFC000', '#5B9BD5',
-            '#70AD47', '#FF0000', '#002060', '#92D050', '#BFBFBF'
-        ]
-        colors = [palette[i % len(palette)] for i in range(len(sizes))]
-        # "Autres" toujours en gris
-        if autres_total > 0:
-            colors[-1] = '#BFBFBF'
-
-        wedges, texts, autotexts = ax.pie(
-            sizes,
-            labels=labels,
-            autopct=lambda pct: f'{pct:.0f}%' if pct >= 3 else '',
-            colors=colors,
-            startangle=140,
-            pctdistance=0.75,
-            textprops={'fontsize': 9}
-        )
-
-        # Style des pourcentages
-        for autotext in autotexts:
-            autotext.set_fontweight('bold')
-            autotext.set_fontsize(9)
-
-        # Style des labels
-        for text in texts:
-            text.set_fontsize(8)
-
-        ax.set_title('Répartition par domaine', fontsize=14, fontweight='bold')
-
-        # Légende détaillée pour "Autres" si présent
-        if autres_total > 0:
-            autres_details = [
-                (row[0], row[1])
-                for row in results
-                if row[1] / total < seuil
-            ]
+        if autres_details:
             detail_lines = [f"  • {dom} : {nb}" for dom, nb in autres_details]
-            detail_text = f"Autres ({autres_total}) :\n" + "\n".join(detail_lines)
-
+            detail_text = f"{LIBELLE_AUTRES} ({autres_total}) :\n" + "\n".join(detail_lines)
             ax.text(
-                1.05, 0.0,
-                detail_text,
-                transform=ax.transAxes,
-                fontsize=7.5,
+                1.05, 0.0, detail_text, transform=ax.transAxes, fontsize=7.5, color=ENCRE_2,
                 verticalalignment='bottom',
-                bbox=dict(
-                    boxstyle='round,pad=0.4',
-                    facecolor='#F5F5F5',
-                    edgecolor='#BFBFBF',
-                    alpha=0.9
-                )
+                bbox=dict(boxstyle='round,pad=0.5', facecolor='#F8FAFC', edgecolor=GRILLE)
             )
 
     
@@ -588,6 +489,7 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
                                         generer=False)
         return aide, None
 
+    @theme_rapports
     def _copil_refresh_charts(self, chartarea):
         """Régénère les graphiques COPIL"""
         ensure_mpl_cache_dir()
@@ -623,7 +525,7 @@ class RapportViewerDialog(RapportTabsMixin, RapportExportMixin, QDialog):
         helper.create_domaines_pie(ax4)
 
         fig.tight_layout()
-        fig.subplots_adjust(right=0.85)
+        fig.subplots_adjust(right=0.85, top=min(fig.subplotpars.top, 0.92))
         helper.ajouter_mention_domaines(fig)
 
         canvas = FigureCanvas(fig)
