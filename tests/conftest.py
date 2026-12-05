@@ -24,6 +24,8 @@ SCRIPT_RESPONSABLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspa
 SCRIPT_RESPONSABLES_RETOUR = SCRIPT_RESPONSABLES.replace(".sql", "_rollback.sql")
 SCRIPT_REPONSES = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "002_reponses_apres_traitement.sql")
 SCRIPT_REPONSES_RETOUR = SCRIPT_REPONSES.replace(".sql", "_rollback.sql")
+SCRIPT_PURGE_DOUBLONS = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "003_purge_doublons_mails.sql")
+SCRIPT_PURGE_DOUBLONS_RETOUR = SCRIPT_PURGE_DOUBLONS.replace(".sql", "_rollback.sql")
 
 
 def executer_script(conn, chemin):

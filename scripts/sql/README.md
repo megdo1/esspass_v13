@@ -7,7 +7,8 @@ production.
 | Script | Objet | Retour arrière |
 |---|---|---|
 | `001_utilisateur_responsable.sql` | Table `utilisateur_responsable` : liste des responsables ES-PASS, gérée depuis l'écran Utilisateurs | `001_utilisateur_responsable_rollback.sql` |
-| `002_reponses_apres_traitement.sql` | Table `reponse_decision`, index partiel `idx_echanges_reponses` et paramètre `reponses_date_depart` : pastille « ↩ Réponse reçue » sur les demandes Traitée/Fermée qui reçoivent un mail | `002_reponses_apres_traitement_rollback.sql` |
+| `002_reponses_apres_traitement.sql` | Table `reponse_decision`, index partiel `idx_echanges_reponses_v2` et paramètre `reponses_date_depart` : pastille « ↩ Réponse reçue » sur les demandes Traitée/Fermée qui reçoivent un mail | `002_reponses_apres_traitement_rollback.sql` |
+| `003_purge_doublons_mails.sql` | Purge des mails de réponse enregistrés en double par deux collectes (même demande et même Message-ID : le premier est gardé). Les mails supprimés sont copiés dans `echanges_emails_doublons_purges`. Rejouable | `003_purge_doublons_mails_rollback.sql` (remet les mails en place) |
 
 ## Procédure
 
@@ -27,6 +28,10 @@ L'application fonctionne avec ou sans les scripts 001 et 002.
 **Script 002** : sans lui, pas de pastille « ↩ Réponse reçue » et la tuile « Réponses reçues » affiche « – ».
 Après lui, seules les réponses reçues après la date d'exécution (paramètre `reponses_date_depart`) sont
 signalées ; la requête de modification de cette date est en tête du script.
+
+**Script 003** : purge de données, sans effet sur le fonctionnement. Il ne supprime que des mails `REPONSE`
+identiques à un mail déjà enregistré pour la même demande (même Message-ID), après les avoir copiés dans
+`echanges_emails_doublons_purges`. À rejouer de temps en temps tant que la collecte crée des doublons.
 
 **Script 001** : Tant que la table `utilisateur_responsable` n'existe pas,
 les listes « Responsable » proposent tous les utilisateurs actifs (comportement d'avant) et la case
