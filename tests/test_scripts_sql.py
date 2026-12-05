@@ -131,7 +131,7 @@ def test_aller_retour_aller_redonne_la_meme_liste(base):
 
 
 # --------------------------------------------------------------------- script 002 (réponses après traitement)
-OBJETS_002 = ("reponse_decision", "idx_reponse_decision_demande", "idx_echanges_reponses")
+OBJETS_002 = ("reponse_decision", "idx_reponse_decision_demande", "idx_echanges_reponses_v2")
 
 
 def _objets(conn):

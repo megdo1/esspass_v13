@@ -5,9 +5,13 @@
 --             « ↩ Réponse reçue » de l'écran Demandes) et garder la décision prise par l'équipe
 --             (ignorer, rouvrir la demande, créer une nouvelle demande).
 -- Schéma    : - crée la table `reponse_decision` (une ligne par décision) et son index ;
---             - crée l'index partiel `idx_echanges_reponses` sur `echanges_emails` (réponses seulement,
+--             - crée l'index partiel `idx_echanges_reponses_v2` sur `echanges_emails` (réponses seulement,
 --               sans le contenu HTML : le repérage lit quelques centaines de Ko au lieu de dizaines de Mo
---               sur le partage réseau).
+--               sur le partage réseau ; avec le Message-ID pour ne compter qu'une fois un mail enregistré
+--               en double par deux collectes).
+--             Version précédente du script (index `idx_echanges_reponses`, sans Message-ID) : rejouer ce
+--             script suffit, il ajoute le nouvel index ; l'ancien, devenu inutile, est retiré par le retour
+--             arrière ou par : DROP INDEX IF EXISTS idx_echanges_reponses;
 --             Aucune table existante n'est modifiée ; aucune donnée existante n'est modifiée.
 -- Données   : ajoute le paramètre global `reponses_date_depart` = date et heure d'exécution du script.
 --             Seules les réponses reçues après cette date allument la pastille (l'historique ne remonte
@@ -51,8 +55,11 @@ CREATE INDEX IF NOT EXISTS idx_reponse_decision_demande
     ON reponse_decision (id_demande, id_echange);
 
 -- 2. Index partiel couvrant : uniquement les réponses, uniquement les colonnes utiles (pas le HTML).
-CREATE INDEX IF NOT EXISTS idx_echanges_reponses
-    ON echanges_emails (id_demande, id_echange, date_reception, expediteur)
+--    message_id : un même mail enregistré deux fois (collectes de deux utilisateurs) n'est compté qu'une fois.
+--    type_message : redondant avec le WHERE, mais indispensable pour que SQLite 3.37 (celui de l'exécutable)
+--    considère l'index comme couvrant ; sans lui il relit chaque ligne de mail, donc le HTML.
+CREATE INDEX IF NOT EXISTS idx_echanges_reponses_v2
+    ON echanges_emails (id_demande, id_echange, date_reception, expediteur, message_id, type_message)
     WHERE type_message = 'REPONSE';
 
 -- 3. Date de départ : les réponses reçues avant ne sont pas signalées.
@@ -68,12 +75,12 @@ COMMIT;
 -- =============================================================================
 -- Objets créés :
 --   SELECT type, name FROM sqlite_master
---   WHERE name IN ('reponse_decision', 'idx_reponse_decision_demande', 'idx_echanges_reponses');
+--   WHERE name IN ('reponse_decision', 'idx_reponse_decision_demande', 'idx_echanges_reponses_v2');
 --
 -- Date de départ :
 --   SELECT valeur FROM parametres_app WHERE cle = 'reponses_date_depart';
 --
--- L'index est bien utilisé (doit afficher « USING COVERING INDEX idx_echanges_reponses ») :
+-- L'index est bien utilisé (doit afficher « USING COVERING INDEX idx_echanges_reponses_v2 ») :
 --   EXPLAIN QUERY PLAN
 --   SELECT x.id_demande, MAX(x.id_echange) FROM echanges_emails x
 --   WHERE x.type_message = 'REPONSE' GROUP BY x.id_demande;

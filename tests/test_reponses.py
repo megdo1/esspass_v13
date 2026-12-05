@@ -41,7 +41,8 @@ def _demande(dm, etat="Traitée", traite="2025-03-10", libelle="Lib", sujet="Suj
 def _mail(dm, id_demande, date, expediteur="CLIENT Paul", type_message="REPONSE", contenu="<p>Toujours KO</p>"):
     dm.update_strict(
         "INSERT INTO echanges_emails (id_demande, conversation_id, identifiant_mail_unique, expediteur, "
-        "date_reception, contenu, type_message, message_id) VALUES (?, 'C', 'ID', ?, ?, ?, ?, 'MSG')",
+        "date_reception, contenu, type_message, message_id) VALUES (?, 'C', 'ID', ?, ?, ?, ?, "
+        "(SELECT '<' || (COALESCE(MAX(id_echange), 0) + 1) || '@test>' FROM echanges_emails))",   # Message-ID unique
         (id_demande, expediteur, date, contenu, type_message))
     return dm.query_strict("SELECT MAX(id_echange) FROM echanges_emails")[0][0]
 
@@ -134,6 +135,42 @@ def test_derniere_reponse_et_nombre(rdm):
     assert (r['nb'], r['id_echange'], r['expediteur']) == (2, dernier, "B")
     detail = rdm.get_reponses_demande(d)
     assert [m['expediteur'] for m in detail] == ["A", "B"] and detail[0]['contenu'] == "<p>Toujours KO</p>"
+
+
+def test_doublon_meme_message_id_compte_une_fois(rdm):
+    """Même mail enregistré par deux collectes (EntryID différents, même Message-ID) : une seule réponse."""
+    d = _demande(rdm)
+    premier = _mail(rdm, d, "2025-03-12 08:00:00", expediteur="A")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '<m1@x>' WHERE id_echange = ?", (premier,))
+    doublon = _mail(rdm, d, "2025-03-12 08:00:01", expediteur="A")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '<m1@x>' WHERE id_echange = ?", (doublon,))
+    autre = _mail(rdm, d, "2025-03-13 08:00:00", expediteur="B")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '<m2@x>' WHERE id_echange = ?", (autre,))
+    r = rdm.get_reponses_apres_traitement()[d]
+    assert (r['nb'], r['id_echange']) == (2, autre)
+    assert [m['id_echange'] for m in rdm.get_reponses_demande(d)] == [premier, autre]
+
+
+def test_doublon_d_un_mail_deja_decide_ne_rallume_pas(rdm):
+    d = _demande(rdm)
+    m1 = _mail(rdm, d, "2025-03-12 08:00:00")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '<m1@x>' WHERE id_echange = ?", (m1,))
+    assert rdm.ignorer_reponse(d, m1)
+    m2 = _mail(rdm, d, "2025-03-12 08:00:00")                    # 2e collecte du même mail, plus tard
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '<m1@x>' WHERE id_echange = ?", (m2,))
+    assert _signalees(rdm) == set()
+
+
+def test_sans_message_id_pas_de_dedoublonnage(rdm):
+    d = _demande(rdm)
+    for date in ("2025-03-12 08:00:00", "2025-03-13 08:00:00"):
+        m = _mail(rdm, d, date)
+        rdm.update_strict("UPDATE echanges_emails SET message_id = NULL WHERE id_echange = ?", (m,))
+    m = _mail(rdm, d, "2025-03-14 08:00:00")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '' WHERE id_echange = ?", (m,))
+    m = _mail(rdm, d, "2025-03-15 08:00:00")
+    rdm.update_strict("UPDATE echanges_emails SET message_id = '' WHERE id_echange = ?", (m,))
+    assert rdm.get_reponses_apres_traitement()[d]['nb'] == 4
 
 
 # --------------------------------------------------------------------- décisions
@@ -245,10 +282,18 @@ def test_sans_script_fonction_desactivee_sans_erreur(dm):
 
 
 def test_index_partiel_utilise(rdm):
-    plan = rdm.query_strict("EXPLAIN QUERY PLAN SELECT x.id_demande, COUNT(*), MAX(x.id_echange), x.date_reception, "
-                            "x.expediteur FROM echanges_emails x WHERE x.type_message = 'REPONSE' "
-                            "GROUP BY x.id_demande")
-    assert any("idx_echanges_reponses" in ligne[-1] for ligne in plan)
+    """La requête réelle ne lit jamais la table des mails (HTML) : seulement l'index partiel couvrant."""
+    from app.data.mixins.reponses_mixin import _SQL_REPONSES_A_TRAITER
+    rdm.update_strict("CREATE INDEX idx_echanges_message_id ON echanges_emails(message_id)")   # comme en production
+    for i in range(30):
+        _mail(rdm, _demande(rdm), "2025-03-12 08:00:00")
+    rdm.update_strict("ANALYZE")
+    plan = [ligne[-1] for ligne in rdm.query_strict(
+        "EXPLAIN QUERY PLAN SELECT x.id_demande, COUNT(*), MAX(x.id_echange), x.date_reception, x.expediteur"
+        + _SQL_REPONSES_A_TRAITER + " GROUP BY x.id_demande")]
+    acces_mails = [l for l in plan if l.split(" ")[1:2] in (["x"], ["y"])]
+    assert len(acces_mails) == 2, plan
+    assert all("COVERING INDEX idx_echanges_reponses_v2" in l for l in acces_mails), plan
 
 
 # --------------------------------------------------------------------- texte du mail

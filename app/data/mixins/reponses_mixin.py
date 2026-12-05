@@ -5,7 +5,9 @@ Une réponse est **à traiter** quand :
 - il est arrivé un jour APRÈS la date de traitement (comparaison au jour : `date_traitement` ne contient
   presque jamais l'heure) et après la date de départ `reponses_date_depart` (paramètre global) ;
 - il ne vient pas de l'équipe (expéditeur = « NOM Prénom », « Prénom NOM » ou e-mail d'un utilisateur) ;
-- il est plus récent que le dernier mail sur lequel une décision a été prise (`reponse_decision`).
+- il est plus récent que le dernier mail sur lequel une décision a été prise (`reponse_decision`) ;
+- ce n'est pas un doublon : un même Message-ID enregistré deux fois pour la demande (collectes de deux
+  utilisateurs, l'EntryID Outlook différant d'une boîte à l'autre) n'est compté qu'une fois (le premier).
 
 La collecte n'est pas modifiée : tout est calculé en lecture à partir des mails déjà enregistrés.
 Schéma : script manuel `scripts/sql/002_reponses_apres_traitement.sql`. Sans lui (table ou index absent),
@@ -30,7 +32,7 @@ ETAT_ROUVERTURE = 'À étudier'
 
 # Conditions communes au comptage (tableau) et au détail (fenêtre de décision). Alias : x = mail, d = demande.
 _SQL_REPONSES_A_TRAITER = """
-    FROM echanges_emails x
+    FROM echanges_emails x INDEXED BY idx_echanges_reponses_v2
     JOIN demandes d ON d.id_demande = x.id_demande
     JOIN etats e ON e.id_etat = d.id_etat
     WHERE x.type_message = 'REPONSE'
@@ -43,6 +45,15 @@ _SQL_REPONSES_A_TRAITER = """
              ORDER BY p.rowid DESC LIMIT 1), '')
       AND x.id_echange > COALESCE(
             (SELECT MAX(r.id_echange) FROM reponse_decision r WHERE r.id_demande = x.id_demande), 0)
+      -- Doublon : même Message-ID déjà enregistré pour la demande (deux collectes de deux utilisateurs :
+      -- l'EntryID Outlook diffère d'une boîte à l'autre). On garde le premier enregistré. INDEXED BY : sans
+      -- lui SQLite choisit idx_echanges_message_id ou idx_echanges_emails_demande, non couvrants, et relit le
+      -- HTML des mails ; l'index existe forcément (vérifié par reponses_disponibles()).
+      AND NOT EXISTS (
+            SELECT 1 FROM echanges_emails y INDEXED BY idx_echanges_reponses_v2
+            WHERE y.type_message = 'REPONSE' AND y.id_demande = x.id_demande
+              AND y.id_echange < x.id_echange
+              AND COALESCE(x.message_id, '') <> '' AND y.message_id = x.message_id)
       AND UPPER(TRIM(x.expediteur)) NOT IN (
             -- non corrélée : calculée une fois (et indexée par SQLite), pas pour chaque mail ; jamais NULL
             SELECT UPPER(TRIM(COALESCE(u.nom, '')) || ' ' || TRIM(COALESCE(u.prenom, ''))) FROM utilisateurs u
@@ -72,7 +83,7 @@ class ReponsesMixin:
     """Repérage des réponses reçues après traitement et décisions de l'équipe."""
 
     TABLE_DECISIONS = "reponse_decision"
-    INDEX_REPONSES = "idx_echanges_reponses"
+    INDEX_REPONSES = "idx_echanges_reponses_v2"   # avec message_id (dédoublonnage)
     SCRIPT_REPONSES = "scripts/sql/002_reponses_apres_traitement.sql"
 
     # ------------------------------------------------------------------ disponibilité
