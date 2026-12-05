@@ -54,7 +54,7 @@ class MailDetailsDialog(QDialog):
 
         sujet = self.demande_data.get('sujet', 'NA')
         demandeur = self.demande_data.get('demandeur', 'NA')
-        date_reception = self.demande_data.get('datereception', 'NA')
+        date_reception = self.demande_data.get('date_reception') or 'NA'
 
         lbl_sujet = QLabel(f"<b>Sujet :</b> {sujet}")
         lbl_sujet.setWordWrap(True)
