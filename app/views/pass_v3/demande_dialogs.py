@@ -193,7 +193,10 @@ class EditDemandeDialog(QDialog):
         self.date_traitement = QDateEdit()
         self.date_traitement.setCalendarPopup(True)  # ← Active le calendrier
         self.date_traitement.setDisplayFormat("yyyy-MM-dd")
-        self.date_traitement.setDate(QDate.currentDate())
+        # Date réelle de la demande (sinon l'enregistrement remplaçait la date de traitement par celle du jour) ;
+        # date du jour seulement si la demande n'en a pas encore (passage à Traitée / Fermée).
+        date_existante = QDate.fromString(str(self.demande_data.get('date_traitement') or '')[:10], "yyyy-MM-dd")
+        self.date_traitement.setDate(date_existante if date_existante.isValid() else QDate.currentDate())
         self.date_traitement.setMinimumWidth(220)
         self.date_traitement.setStyleSheet("""
                 QDateEdit {
