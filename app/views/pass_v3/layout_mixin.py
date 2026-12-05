@@ -85,20 +85,19 @@ class LayoutMixin:
         parent_layout.addWidget(card)
 
     def create_zone_dashboard(self, parent_layout):
-        """Quatre tuiles de statistiques compactes, sur une seule rangée."""
+        """Cinq tuiles de statistiques compactes, sur une seule rangée. Chaque tuile est cliquable : elle filtre
+        le tableau sur ses demandes (`TuilesFiltreMixin`). Définitions (titres, couleurs) : `TUILES`."""
+        from app.views.pass_v3.tuiles_filtre_mixin import TUILES
+
         layout = QHBoxLayout()
         layout.setSpacing(10)
 
-        stats = [
-            ("🆕 Demandes récentes\n(moins de 24h)", str(self.dashboard_stats['recentes']), "#1F4E9C", "#E8EEF9"),
-            ("⚠️ Demandes non affectées", str(self.dashboard_stats['non_affectees']), "#B45309", "#FDF1E3"),
-            ("📝 Demandes à étudier", str(self.dashboard_stats['a_etudier']), "#4C51BF", "#EEF0FD"),
-            ("👤 Mes demandes en cours", str(self.dashboard_stats['mes_demandes']), "#2F855A", "#E6F4EC")
-        ]
-
-        # Valeurs conservées par référence : update_dashboard les met à jour
+        # Valeurs conservées par référence (jamais retrouvées par titre ou style) : update_dashboard et
+        # maj_tuile_reponses les mettent à jour ; kpi_tuiles sert au style de la tuile active.
         self.kpi_value_labels = []
-        for titre, valeur, couleur_texte, couleur_fond in stats:
+        self.kpi_tuiles = {}
+        for cle, (titre, couleur_texte, couleur_fond, _aide) in TUILES.items():
+            valeur = "–" if cle == 'reponses' else str(self.dashboard_stats[cle])
             card = QFrame()
             card.setObjectName("KpiTile")
             card.setFixedHeight(62)
@@ -134,10 +133,17 @@ class LayoutMixin:
 
             card_layout.addWidget(label_valeur)
             card_layout.addWidget(label_titre, 1)
-            self.kpi_value_labels.append(label_valeur)
+            if cle == 'reponses':
+                self.kpi_label_reponses = label_valeur      # valeur posée par maj_tuile_reponses
+            else:
+                self.kpi_value_labels.append(label_valeur)  # même ordre que update_dashboard
+            self.kpi_tuiles[cle] = card
+            card.setCursor(Qt.PointingHandCursor)
+            card.mousePressEvent = lambda event, c=cle: self.basculer_filtre_tuile(c)
             layout.addWidget(card, 1)
 
         parent_layout.addLayout(layout)
+        self.maj_style_tuiles()
 
     def create_zone_actions(self, parent_layout):
         group = QFrame()
@@ -368,6 +374,7 @@ class LayoutMixin:
         info_text = f"Affichage de {nb_affiches} demandes sur {total} au total{filtres_text}"
         info_text += avertissement_limite(getattr(self, 'nb_demandes_chargees', 0),
                                           getattr(self, 'limite_chargement', 0))
+        info_text += self.texte_info_filtre_tuile()
         self.info_label.setText(info_text)
 
     def create_actions_widget(self, row_idx):
@@ -443,6 +450,7 @@ class LayoutMixin:
                    self.dashboard_stats['a_etudier'], self.dashboard_stats['mes_demandes']]
         for label, valeur in zip(self.kpi_value_labels, valeurs):
             label.setText(str(valeur))
+        self.maj_tuile_reponses()
 
     def update_display_info(self):
         """Met à jour UNIQUEMENT le texte des labels sans recréer les widgets"""

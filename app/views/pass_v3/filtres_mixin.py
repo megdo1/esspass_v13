@@ -527,4 +527,6 @@ class FiltresMixin:
                             afficher = False
                             break
 
+            if afficher and self.ligne_masquee_par_filtre_tuile(ligne):
+                afficher = False      # tuile du tableau de bord cliquée
             self.table.setRowHidden(ligne, not afficher)

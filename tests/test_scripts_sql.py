@@ -7,7 +7,8 @@ import sqlite3
 
 import pytest
 
-from conftest import SCRIPT_RESPONSABLES, SCRIPT_RESPONSABLES_RETOUR, _creer_schema, executer_script
+from conftest import (SCRIPT_REPONSES, SCRIPT_REPONSES_RETOUR, SCRIPT_RESPONSABLES, SCRIPT_RESPONSABLES_RETOUR,
+                      _creer_schema, executer_script)
 
 
 @pytest.fixture
@@ -127,3 +128,81 @@ def test_aller_retour_aller_redonne_la_meme_liste(base):
     executer_script(base, SCRIPT_RESPONSABLES_RETOUR)
     executer_script(base, SCRIPT_RESPONSABLES)
     assert _responsables(base) == premiere
+
+
+# --------------------------------------------------------------------- script 002 (réponses après traitement)
+OBJETS_002 = ("reponse_decision", "idx_reponse_decision_demande", "idx_echanges_reponses")
+
+
+def _objets(conn):
+    return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE name IN (?, ?, ?)", OBJETS_002)}
+
+
+def _date_depart(conn):
+    return conn.execute("SELECT valeur FROM parametres_app WHERE cle = 'reponses_date_depart'").fetchall()
+
+
+def test_002_cree_table_index_et_date_de_depart(base):
+    executer_script(base, SCRIPT_REPONSES)
+    assert _objets(base) == set(OBJETS_002)
+    colonnes = [c[1] for c in base.execute("PRAGMA table_info(reponse_decision)")]
+    assert colonnes == ["id_decision", "id_demande", "id_echange", "decision", "id_demande_creee", "id_utilisateur",
+                        "date_decision"]
+    depart = _date_depart(base)
+    assert len(depart) == 1 and len(depart[0][0]) == 19            # AAAA-MM-JJ HH:MM:SS
+
+
+def test_002_rejouable_sans_changer_la_date_de_depart(base):
+    executer_script(base, SCRIPT_REPONSES)
+    base.execute("UPDATE parametres_app SET valeur = '2026-01-01 00:00:00' WHERE cle = 'reponses_date_depart'")
+    base.execute("INSERT INTO reponse_decision (id_demande, id_echange, decision) VALUES (1, 1, 'IGNOREE')")
+    base.commit()
+    executer_script(base, SCRIPT_REPONSES)
+    assert _date_depart(base) == [("2026-01-01 00:00:00",)]
+    assert base.execute("SELECT COUNT(*) FROM reponse_decision").fetchone()[0] == 1
+
+
+def test_002_ne_modifie_aucune_table_existante(base):
+    tables = ("utilisateurs", "demandes", "roles", "echanges_emails")
+    avant = {t: base.execute(f"SELECT * FROM {t}").fetchall() for t in tables}
+    structure = {t: base.execute(f"PRAGMA table_info({t})").fetchall() for t in tables + ("parametres_app",)}
+    executer_script(base, SCRIPT_REPONSES)
+    for t in tables:
+        assert base.execute(f"SELECT * FROM {t}").fetchall() == avant[t]
+    for t in structure:
+        assert base.execute(f"PRAGMA table_info({t})").fetchall() == structure[t]
+    assert base.execute("SELECT cle FROM parametres_app").fetchall() == [("reponses_date_depart",)]
+
+
+def test_002_decision_inconnue_refusee(base):
+    executer_script(base, SCRIPT_REPONSES)
+    with pytest.raises(sqlite3.IntegrityError):
+        base.execute("INSERT INTO reponse_decision (id_demande, id_echange, decision) VALUES (1, 1, 'AUTRE')")
+
+
+def test_002_aucune_suppression_dans_le_script():
+    with open(SCRIPT_REPONSES, encoding="utf8") as f:
+        code = " ".join(l for l in f.read().splitlines() if not l.strip().startswith("--")).upper()
+    assert "DROP " not in code and "ALTER " not in code and "DELETE FROM" not in code and "UPDATE " not in code
+
+
+def test_002_retour_arriere_supprime_tout_et_garde_les_donnees(base):
+    base.execute("INSERT INTO echanges_emails (id_demande, conversation_id, identifiant_mail_unique, expediteur, "
+                 "date_reception, type_message) VALUES (1, 'C', 'I', 'E', '2025-01-01', 'REPONSE')")
+    base.execute("INSERT INTO parametres_app (cle, valeur) VALUES ('mail_days', '90')")
+    base.commit()
+    avant = {t: base.execute(f"SELECT * FROM {t}").fetchall() for t in ("demandes", "echanges_emails")}
+    executer_script(base, SCRIPT_REPONSES)
+    executer_script(base, SCRIPT_REPONSES_RETOUR)
+    assert _objets(base) == set()
+    assert _date_depart(base) == []
+    assert base.execute("SELECT cle FROM parametres_app").fetchall() == [("mail_days",)]
+    assert {t: base.execute(f"SELECT * FROM {t}").fetchall() for t in avant} == avant
+
+
+def test_002_retour_arriere_rejouable(base):
+    executer_script(base, SCRIPT_REPONSES_RETOUR)
+    executer_script(base, SCRIPT_REPONSES)
+    executer_script(base, SCRIPT_REPONSES_RETOUR)
+    executer_script(base, SCRIPT_REPONSES_RETOUR)
+    assert _objets(base) == set()

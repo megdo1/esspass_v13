@@ -29,6 +29,7 @@ from app.data.mixins.demandes_mixin import DemandesMixin
 from app.data.mixins.collecte_mixin import CollecteMixin
 from app.data.mixins.stats_mixin import StatsMixin
 from app.data.mixins.responsables_mixin import ResponsablesMixin
+from app.data.mixins.reponses_mixin import ReponsesMixin
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ def get_windows_user_info():
 
 
 class DataManager(ConfigMixin, ReferentielsMixin, ReferentielsAdminMixin, UsersMixin, ResponsablesMixin, DemandesMixin,
-                  CollecteMixin, StatsMixin):
+                  CollecteMixin, StatsMixin, ReponsesMixin):
     """
     Gestionnaire centralisé pour tous les accès à la base de données SQLite
     """

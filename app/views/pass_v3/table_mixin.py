@@ -81,6 +81,11 @@ class TableMixin:
                        f"{self.data_manager.last_error}\n\nLe tableau affiché n'est pas à jour.")
             return self.table.rowCount()
 
+        # Réponses reçues après traitement : une requête, avant de construire les lignes (pastilles)
+        self.charger_reponses_recues()
+        self.maj_tuile_reponses()
+        self.rafraichir_filtre_tuile()      # tuile cliquée : relit ses demandes (une requête, seulement si active)
+
         if not demandes:
             logger.info("⚠️ Aucune demande trouvée avec ces filtres")
             self.table.setRowCount(0)
@@ -162,6 +167,7 @@ class TableMixin:
                 elif type_col == 'actions':
                     # Boutons d'actions
                     actions_widget = self.create_actions_widget(row_idx)
+                    self.ajouter_pastille_reponse(actions_widget, id_demande)
                     self.table.setCellWidget(row_idx, col_idx, actions_widget)
 
                 elif type_col == 'priorite':
@@ -197,6 +203,7 @@ class TableMixin:
         for col_idx, col_config in enumerate(colonnes_config):
             self.table.setColumnWidth(col_idx, col_config['largeur'])
 
+        self.ajuster_colonne_actions()
         logger.info(f"✅ {len(demandes)} demandes chargées avec {len(colonnes_config)} colonnes")
         # Définir la hauteur des lignes pour que les boutons soient visibles
         self.table.verticalHeader().setDefaultSectionSize(42)
@@ -224,7 +231,7 @@ class TableMixin:
                         logger.debug("Exception ignorée dans load_demandes_table", exc_info=True)
 
         # RESTAURER les filtres (AVEC VÉRIFICATION)
-        if hasattr(self, 'mots_cles') and any(self.mots_cles.values()):
+        if self.filtres_lignes_actifs():
             self.filtrerDonnees()
             self.majHeaderIndicateurs()
 

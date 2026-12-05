@@ -142,6 +142,34 @@ def test_non_affectees_correspond_au_tableau_hors_etats_non_a_affecter(stats_dm)
     assert stats_dm.get_demandes_non_affectees() == len(a_affecter) == 4
 
 
+def test_ids_des_tuiles_egaux_aux_compteurs(stats_dm):
+    """Filtre du tableau par clic sur une tuile : les demandes listées sont exactement celles comptées."""
+    from datetime import datetime, timedelta
+    recent = (datetime.utcnow() - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+    for etat, recu, resp in [("À étudier", "2025-01-02", None), ("À étudier", recent, 1),
+                             ("En cours de traitement", "2025-01-03", 1), ("Traitée", recent, None),
+                             ("Hors assistance", "2025-01-04", None), ("Archivée", "2025-01-05", None)]:
+        _demande(stats_dm, etat, recu, responsable=resp)
+    stats = stats_dm.get_dashboard_stats()
+    for cle in stats_dm.TUILES:
+        ids = stats_dm.get_ids_tuile(cle)
+        assert len(ids) == stats[cle], cle
+    assert len(stats_dm.get_ids_tuile("mes_demandes")) == 2
+    assert len(stats_dm.get_ids_tuile("recentes")) == 2
+
+
+def test_ids_tuile_mes_demandes_sans_utilisateur(stats_dm):
+    from conftest import definir_role
+    _demande(stats_dm, "À étudier", "2025-01-02", responsable=1)
+    definir_role(stats_dm, None)
+    assert stats_dm.get_ids_tuile("mes_demandes") == set()
+
+
+def test_ids_tuile_inconnue(stats_dm):
+    with pytest.raises(ValueError):
+        stats_dm.get_ids_tuile("autre")
+
+
 def test_non_affectees_les_etats_exclus_sont_ceux_demandes(stats_dm):
     assert set(stats_dm.ETATS_NON_A_AFFECTER) == set(ETATS_NON_A_AFFECTER)
 

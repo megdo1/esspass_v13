@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QApplication, QCheckBox, QTableWidget, QWidget  # no
 
 from app.views.pass_v3.edition_cellule_mixin import EditionCelluleMixin  # noqa: E402
 from app.views.pass_v3.layout_mixin import LayoutMixin  # noqa: E402
+from app.views.pass_v3.reponses_vue_mixin import ReponsesVueMixin  # noqa: E402
 from app.views.pass_v3.table_mixin import TableMixin  # noqa: E402
 
 COLONNES = [  # nom, libellé, champ, largeur, visible, ordre, alignement, tronquer, type
@@ -30,7 +31,7 @@ def app_qt():
     return QApplication.instance() or QApplication([])
 
 
-class Hote(TableMixin, EditionCelluleMixin, QWidget):
+class Hote(TableMixin, EditionCelluleMixin, ReponsesVueMixin, QWidget):
     create_actions_widget = LayoutMixin.create_actions_widget
 
     def __init__(self, dm):

@@ -7,6 +7,7 @@ production.
 | Script | Objet | Retour arrière |
 |---|---|---|
 | `001_utilisateur_responsable.sql` | Table `utilisateur_responsable` : liste des responsables ES-PASS, gérée depuis l'écran Utilisateurs | `001_utilisateur_responsable_rollback.sql` |
+| `002_reponses_apres_traitement.sql` | Table `reponse_decision`, index partiel `idx_echanges_reponses` et paramètre `reponses_date_depart` : pastille « ↩ Réponse reçue » sur les demandes Traitée/Fermée qui reçoivent un mail | `002_reponses_apres_traitement_rollback.sql` |
 
 ## Procédure
 
@@ -21,6 +22,12 @@ Les scripts sont **rejouables** (`IF NOT EXISTS`, `INSERT OR IGNORE`).
 
 ## Compatibilité
 
-L'application fonctionne avec ou sans le script 001. Tant que la table `utilisateur_responsable` n'existe pas,
+L'application fonctionne avec ou sans les scripts 001 et 002.
+
+**Script 002** : sans lui, pas de pastille « ↩ Réponse reçue » et la tuile « Réponses reçues » affiche « – ».
+Après lui, seules les réponses reçues après la date d'exécution (paramètre `reponses_date_depart`) sont
+signalées ; la requête de modification de cette date est en tête du script.
+
+**Script 001** : Tant que la table `utilisateur_responsable` n'existe pas,
 les listes « Responsable » proposent tous les utilisateurs actifs (comportement d'avant) et la case
 « Responsable ES-PASS » est grisée avec une infobulle.

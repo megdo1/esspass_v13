@@ -122,7 +122,7 @@ class EditionCelluleMixin:
             if item.text() != texte:
                 item.setText(texte)
             self._style_cellule(item, config['type'], texte)
-        if hasattr(self, 'mots_cles') and any(self.mots_cles.values()):
+        if self.filtres_lignes_actifs():
             self.filtrerDonnees()
             self.majHeaderIndicateurs()
         return True

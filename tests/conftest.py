@@ -22,6 +22,8 @@ REF_TABLES = {
 SCRIPT_RESPONSABLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                    "scripts", "sql", "001_utilisateur_responsable.sql")
 SCRIPT_RESPONSABLES_RETOUR = SCRIPT_RESPONSABLES.replace(".sql", "_rollback.sql")
+SCRIPT_REPONSES = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "002_reponses_apres_traitement.sql")
+SCRIPT_REPONSES_RETOUR = SCRIPT_REPONSES.replace(".sql", "_rollback.sql")
 
 
 def executer_script(conn, chemin):
@@ -50,6 +52,11 @@ def _creer_schema(conn, avec_table_responsables=True):
         solution_suite_a_donner TEXT, commentaire TEXT, date_traitement TEXT,
         created_at TEXT, updated_at TEXT)""")
     conn.execute("CREATE TABLE pieces_jointes (id_piece INTEGER PRIMARY KEY, id_demande INTEGER)")
+    conn.execute("""CREATE TABLE echanges_emails (
+        id_echange INTEGER PRIMARY KEY AUTOINCREMENT, id_demande INTEGER NOT NULL, conversation_id TEXT NOT NULL,
+        identifiant_mail_unique TEXT NOT NULL, expediteur TEXT NOT NULL, date_reception TIMESTAMP NOT NULL,
+        contenu TEXT, type_message TEXT DEFAULT 'DEMANDE', est_derniere_reponse INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, message_id TEXT, in_reply_to TEXT, email_references TEXT)""")
     conn.execute("""CREATE TABLE metadonnees_collecte (id_collecte INTEGER PRIMARY KEY,
                     id_utilisateur_lanceur INTEGER, date_collecte TEXT,
                     nb_nouvelles_demandes INTEGER, nb_emails_traites INTEGER, nb_total_demandes INTEGER)""")

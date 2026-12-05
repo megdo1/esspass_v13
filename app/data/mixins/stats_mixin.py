@@ -83,18 +83,65 @@ class StatsMixin:
             return results[0][0]
         return 0
 
-    def get_demandes_recentes(self) -> int:
-        """Compte les demandes reçues dans les dernières 24h"""
-        query = """
-            SELECT COUNT(*)
-            FROM demandes
-            WHERE date_reception >= datetime('now', '-1 day')
-        """
-        results = self._execute_query(query)
+    # ------------------------------------------------------------------ tuiles du tableau de bord
+    # Une seule définition par tuile : le compteur (COUNT) et le filtre du tableau (liste des id) utilisent la
+    # même condition, ils ne peuvent donc pas diverger.
+    TUILES = ('recentes', 'non_affectees', 'a_etudier', 'mes_demandes')
 
+    def _id_utilisateur_mes_demandes(self, id_utilisateur=None):
+        """Identifiant pour « Mes demandes » : entier, dict utilisateur (clé 'id') ou None (= utilisateur connecté)."""
+        if id_utilisateur is None:
+            id_utilisateur = self.get_current_user()
+        if isinstance(id_utilisateur, dict):
+            id_utilisateur = id_utilisateur.get('id')
+        if id_utilisateur is None or id_utilisateur == '-1':
+            return None
+        return id_utilisateur
+
+    def _sql_tuile(self, cle: str, id_utilisateur=None) -> Optional[Tuple[str, tuple]]:
+        """(FROM … WHERE …, paramètres) des demandes comptées par une tuile ; None si rien à compter
+        (« Mes demandes » sans utilisateur connu). Alias de la table des demandes : d."""
+        if cle == 'recentes':
+            # Demandes reçues dans les dernières 24h
+            return "FROM demandes d WHERE d.date_reception >= datetime('now', '-1 day')", ()
+        if cle == 'non_affectees':
+            # Sans responsable, hors Archivée, Annulée, Fermée et Traitée (plus rien à affecter). Les autres
+            # états (À étudier, En cours de traitement, Hors assistance, Non applicable) restent comptés.
+            masques = ", ".join("?" for _ in self.ETATS_NON_A_AFFECTER)
+            return (f"""FROM demandes d LEFT JOIN etats e ON d.id_etat = e.id_etat
+                        WHERE d.id_responsable IS NULL AND COALESCE(e.libelle_etat, '') NOT IN ({masques})""",
+                    tuple(self.ETATS_NON_A_AFFECTER))
+        if cle == 'a_etudier':
+            return "FROM demandes d JOIN etats e ON d.id_etat = e.id_etat WHERE e.libelle_etat = 'À étudier'", ()
+        if cle == 'mes_demandes':
+            ident = self._id_utilisateur_mes_demandes(id_utilisateur)
+            if ident is None:
+                return None
+            return ("""FROM demandes d INNER JOIN etats e ON e.id_etat = d.id_etat
+                       WHERE e.libelle_etat IN ('À étudier', 'En cours de traitement') AND d.id_responsable = ?""",
+                    (ident,))
+        raise ValueError(f"Tuile inconnue : {cle}")
+
+    def _compter_tuile(self, cle: str, id_utilisateur=None) -> int:
+        sql = self._sql_tuile(cle, id_utilisateur)
+        if sql is None:
+            return 0
+        results = self._execute_query("SELECT COUNT(*) " + sql[0], sql[1])
         if results and len(results) > 0:
             return results[0][0]
         return 0
+
+    def get_ids_tuile(self, cle: str) -> Optional[set]:
+        """Identifiants des demandes comptées par la tuile `cle` (filtre du tableau) ; None en cas d'erreur."""
+        sql = self._sql_tuile(cle)
+        if sql is None:
+            return set()
+        lignes = self._execute_query("SELECT d.id_demande " + sql[0], sql[1])
+        return None if lignes is None else {r[0] for r in lignes}
+
+    def get_demandes_recentes(self) -> int:
+        """Compte les demandes reçues dans les dernières 24h"""
+        return self._compter_tuile('recentes')
 
     def get_demandes_non_affectees(self) -> int:
         """Compte les demandes sans responsable qui restent à affecter.
@@ -102,56 +149,18 @@ class StatsMixin:
         Exclut les demandes Archivée, Annulée, Fermée et Traitée (plus rien à affecter). Pour retrouver ce
         nombre dans le tableau, filtrer « responsable vide » en écartant aussi ces états.
         """
-        masques = ", ".join("?" for _ in self.ETATS_NON_A_AFFECTER)
-        query = f"""
-            SELECT COUNT(*)
-            FROM demandes d
-            LEFT JOIN etats e ON d.id_etat = e.id_etat
-            WHERE d.id_responsable IS NULL
-              AND COALESCE(e.libelle_etat, '') NOT IN ({masques})
-        """
-        results = self._execute_query(query, self.ETATS_NON_A_AFFECTER)
-
-        if results and len(results) > 0:
-            return results[0][0]
-        return 0
+        return self._compter_tuile('non_affectees')
 
     def get_demandes_a_etudier(self) -> int:
         """Compte les demandes avec état 'À étudier'"""
-        query = """
-            SELECT COUNT(*)
-            FROM demandes d
-            JOIN etats e ON d.id_etat = e.id_etat
-            WHERE e.libelle_etat = 'À étudier'
-        """
-        results = self._execute_query(query)
-
-        if results and len(results) > 0:
-            return results[0][0]
-        return 0
+        return self._compter_tuile('a_etudier')
 
     def get_mes_demandes(self, id_utilisateur: int = None) -> int:
-        """Compte les demandes affectées à un utilisateur"""
-        # Accepte un identifiant, un dict utilisateur (clé 'id') ou None (= utilisateur connecté)
-        if id_utilisateur is None:
-            id_utilisateur = self.get_current_user()
-        if isinstance(id_utilisateur, dict):
-            id_utilisateur = id_utilisateur.get('id')
-        if id_utilisateur is None or id_utilisateur == '-1':
-            return 0
+        """Compte les demandes À étudier / En cours de traitement affectées à un utilisateur.
 
-        query = """
-            SELECT COUNT(*)
-            FROM demandes d
-			INNER JOIN etats e on e.id_etat=d.id_etat
-            WHERE e.libelle_etat IN ('À étudier','En cours de traitement')
-			AND d.id_responsable = ?
+        Accepte un identifiant, un dict utilisateur (clé 'id') ou None (= utilisateur connecté).
         """
-        results = self._execute_query(query, (id_utilisateur,))
-
-        if results and len(results) > 0:
-            return results[0][0]
-        return 0
+        return self._compter_tuile('mes_demandes', id_utilisateur)
 
     def get_dashboard_stats(self) -> Dict[str, int]:
         """Récupère toutes les statistiques du tableau de bord"""
