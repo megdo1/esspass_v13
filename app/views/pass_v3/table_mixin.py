@@ -8,6 +8,7 @@ import app.logic.logic_extract_mails_unread as sync_outlook
 from typing import List
 from app.utils.decorators import busy_cursor, busy_cursor_no_args
 from app.utils.ui_helpers import show_info, show_error
+from datetime import timedelta
 import logging
 
 logger = logging.getLogger(__name__)
@@ -287,6 +288,33 @@ class TableMixin:
                 return row
         return -1
 
+    # Marge de relecture avant la dernière collecte : l'heure de réception d'un même mail varie de quelques
+    # secondes d'une boîte à l'autre (jusqu'à 4 s mesurées). Volontairement courte : un mail relu n'est pas
+    # réenregistré (EntryID / Message-ID), mais ses pièces jointes le sont (traiter_pieces_jointes).
+    MARGE_RELECTURE_COLLECTE = timedelta(minutes=5)
+
+    def date_debut_collecte(self):
+        """Date à partir de laquelle la collecte lit les mails : dernière collecte RELUE en base juste avant de
+        collecter (toutes boîtes confondues) moins la marge de relecture.
+
+        Avant : date lue à l'ouverture de l'écran ; si l'application restait ouverte pendant que d'autres
+        collectaient, la collecte relisait des jours de mails pour rien. En cas d'erreur de lecture, la date déjà
+        connue est conservée (jamais de relecture de toute la profondeur `mail_days` à cause d'une erreur réseau).
+        """
+        connue = getattr(self, 'collecte_info', None)
+        erreurs = self.data_manager.error_count
+        relue = self.data_manager.get_last_collecte()
+        lecture_ok = self.data_manager.error_count == erreurs and relue and relue.get('date_time')
+        if lecture_ok or not connue:
+            self.collecte_info = relue
+            date = relue['date_time']
+        else:
+            logger.warning("Dernière collecte non relue (%s) : date connue conservée", self.data_manager.last_error)
+            date = connue['date_time']
+        if self.collecte_info.get('date_collecte') == 'Aucune collecte':
+            return date                     # 1re collecte : profondeur mail_days, sans marge supplémentaire
+        return date - self.MARGE_RELECTURE_COLLECTE
+
     @busy_cursor_no_args
     def refresh_data(self):
         """Rafraîchit les données - VERSION OPTIMISÉE sans double lecture"""
@@ -344,7 +372,7 @@ class TableMixin:
                     self.user_info,
                     outlook_folder,
                     pj_path,
-                    self.collecte_info['date_time'],
+                    self.date_debut_collecte(),
                     progress_callback=progress_callback
                 )
 

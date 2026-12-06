@@ -81,6 +81,14 @@ def extraire_metadata_email(msg):
 
 
 def rechercher_demande_existante(data_manager, metadata):
+    # 0. Le mail lui-même est déjà enregistré (même Message-ID, collecté depuis une autre boîte) : c'est sa demande.
+    #    Sans cette étape, un 1er mail sans références (ServiceNow, robot) recollecté plus de 2 jours après depuis
+    #    une autre boîte créait une 2e demande : ConversationID propre à chaque boîte, clé de fil limitée à 2 jours.
+    message_id = (metadata.get('message_id') or '').strip()
+    if message_id:
+        id_demande = data_manager.get_demande_by_message_ids([message_id])
+        if id_demande:
+            return id_demande
     if metadata['in_reply_to'] or metadata['email_references_str']:
         all_refs = []
         if metadata['in_reply_to']:
@@ -148,10 +156,14 @@ def is_real_attachment(attachment):
         return True
 
 
-def traiter_pieces_jointes(msg, id_demande, data_manager, pj_path):
+def traiter_pieces_jointes(msg, id_demande, data_manager, pj_path, mail_deja_connu=False):
     """
     Traite toutes les pièces jointes ET les images inline du message.
     Sauvegarde le Content-ID pour les images inline.
+
+    mail_deja_connu : mail relu (déjà enregistré pour la demande). Ses pièces jointes déjà présentes pour la demande
+    (même nom de fichier et même Content-ID) ne sont PAS réenregistrées : avant, chaque relecture ajoutait une copie
+    du fichier et une ligne. Celles qui manquent (enregistrement raté la 1re fois) sont toujours rattrapées.
     """
     nb_pieces_jointes = 0
 
@@ -179,6 +191,9 @@ def traiter_pieces_jointes(msg, id_demande, data_manager, pj_path):
                     content_id = cid.strip('<>').strip()
             except Exception:
                 logger.debug("Exception ignorée dans traiter_pieces_jointes", exc_info=True)
+
+            if mail_deja_connu and data_manager.existe_piece_jointe(id_demande, nom_fichier, content_id):
+                continue        # déjà enregistrée lors d'une collecte précédente : pas de copie en double
 
             # Générer un nom unique pour le fichier
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")  # Ajout microsecondes pour unicité
@@ -259,9 +274,11 @@ def traiter_email(msg, data_manager, id_collecte, id_canal, id_etat, pj_path):
         metadata = extraire_metadata_email(msg)
 
         id_demande = rechercher_demande_existante(data_manager, metadata)
+        deja_connu = False
         if id_demande:
+            # Message-ID en plus de l'EntryID : le même mail collecté depuis deux boîtes n'est pas réenregistré
             deja_connu = data_manager.existe_email_dans_demande(
-                id_demande,metadata['identifiant_mail_unique']
+                id_demande, metadata['identifiant_mail_unique'], metadata['message_id']
             )
             if not deja_connu:
                 if traiter_reponse_existante(data_manager, id_demande, metadata):
@@ -274,7 +291,8 @@ def traiter_email(msg, data_manager, id_collecte, id_canal, id_etat, pj_path):
                 stats['nouvelle_demande'] = True
 
         if id_demande:
-            stats['nb_pj'] = traiter_pieces_jointes(msg, id_demande, data_manager, pj_path)
+            stats['nb_pj'] = traiter_pieces_jointes(msg, id_demande, data_manager, pj_path,
+                                                    mail_deja_connu=deja_connu)
 
         # Ne pas marquer comme lu
         # msg.UnRead = False

@@ -171,17 +171,26 @@ class DemandesMixin:
             logger.error(f"❌ Erreur création demande : {e}")
             return None
 
-    def existe_email_dans_demande(self, id_demande, identifiant_mail_unique):
+    def existe_email_dans_demande(self, id_demande, identifiant_mail_unique, message_id=None):
         """
-        Retourne True si l'email (identifiant_mail_unique) existe déjà pour cette demande.
+        Retourne True si l'email existe déjà pour cette demande : même identifiant Outlook (EntryID) OU, s'il
+        est fourni et non vide, même Message-ID.
+
+        L'EntryID DIFFÈRE d'une boîte aux lettres à l'autre : quand deux utilisateurs collectent le même mail,
+        seul le Message-ID (attribué une fois à l'envoi) permet de le reconnaître. Sans Message-ID, seul
+        l'EntryID est comparé (comportement d'avant). La comparaison reste limitée à la demande.
         """
+        message_id = (message_id or "").strip()
+        # Deux EXISTS : chacun peut utiliser son index (id_demande / message_id) ; message_id est rangé après le
+        # contenu HTML, le chercher en parcourant les mails de la demande relirait leur HTML.
         query = """
             SELECT 1
-            FROM echanges_emails
-            WHERE id_demande = ? AND identifiant_mail_unique = ?
-            LIMIT 1
+            WHERE EXISTS (SELECT 1 FROM echanges_emails
+                          WHERE id_demande = ? AND identifiant_mail_unique = ?)
+               OR (? <> '' AND EXISTS (SELECT 1 FROM echanges_emails
+                                       WHERE message_id = ? AND id_demande = ?))
         """
-        rows = self.execute_query(query, (id_demande, identifiant_mail_unique))
+        rows = self.execute_query(query, (id_demande, identifiant_mail_unique, message_id, message_id, id_demande))
         return bool(rows)
 
     def get_echanges_by_demande(self, id_demande):

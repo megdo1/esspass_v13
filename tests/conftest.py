@@ -26,6 +26,8 @@ SCRIPT_REPONSES = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "002_repons
 SCRIPT_REPONSES_RETOUR = SCRIPT_REPONSES.replace(".sql", "_rollback.sql")
 SCRIPT_PURGE_DOUBLONS = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "003_purge_doublons_mails.sql")
 SCRIPT_PURGE_DOUBLONS_RETOUR = SCRIPT_PURGE_DOUBLONS.replace(".sql", "_rollback.sql")
+SCRIPT_PURGE_PJ = os.path.join(os.path.dirname(SCRIPT_RESPONSABLES), "004_purge_doublons_pieces_jointes.sql")
+SCRIPT_PURGE_PJ_RETOUR = SCRIPT_PURGE_PJ.replace(".sql", "_rollback.sql")
 
 
 def executer_script(conn, chemin):
@@ -53,7 +55,9 @@ def _creer_schema(conn, avec_table_responsables=True):
         id_impact INTEGER, id_urgence INTEGER, id_etat INTEGER, priorite_calculee TEXT,
         solution_suite_a_donner TEXT, commentaire TEXT, date_traitement TEXT,
         created_at TEXT, updated_at TEXT)""")
-    conn.execute("CREATE TABLE pieces_jointes (id_piece INTEGER PRIMARY KEY, id_demande INTEGER)")
+    conn.execute("""CREATE TABLE pieces_jointes (id_piece_jointe INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id_demande INTEGER NOT NULL, nom_fichier TEXT NOT NULL, chemin_fichier TEXT NOT NULL,
+                    taille_fichier INTEGER, date_ajout TIMESTAMP DEFAULT CURRENT_TIMESTAMP, content_id TEXT)""")
     conn.execute("""CREATE TABLE echanges_emails (
         id_echange INTEGER PRIMARY KEY AUTOINCREMENT, id_demande INTEGER NOT NULL, conversation_id TEXT NOT NULL,
         identifiant_mail_unique TEXT NOT NULL, expediteur TEXT NOT NULL, date_reception TIMESTAMP NOT NULL,

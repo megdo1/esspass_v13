@@ -411,6 +411,18 @@ class CollecteMixin:
             logger.error(f"❌ Erreur liaison demande-collecte : {e}")
             return False
 
+    def existe_piece_jointe(self, id_demande: int, nom_fichier: str, content_id=None) -> bool:
+        """True si la demande a déjà une pièce jointe de ce nom et de ce Content-ID (None = pièce jointe classique).
+
+        Sert à ne pas réenregistrer les pièces jointes d'un mail relu. En cas d'erreur d'accès base : False (la
+        pièce jointe est alors enregistrée, comme avant).
+        """
+        lignes = self._execute_query(
+            "SELECT 1 FROM pieces_jointes WHERE id_demande = ? AND nom_fichier = ? "
+            "AND COALESCE(content_id, '') = COALESCE(?, '') LIMIT 1",
+            (id_demande, nom_fichier, content_id))
+        return bool(lignes)
+
     def ajouter_piece_jointe(self,
                              id_demande: int,
                              nom_fichier: str,

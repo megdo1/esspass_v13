@@ -100,7 +100,8 @@ def test_rejouable_et_purge_les_nouveaux_doublons(base):
 
 def test_aucune_autre_table_modifiee(base):
     base.execute("INSERT INTO demandes (id_demande, id_etat) VALUES (1, 1)")
-    base.execute("INSERT INTO pieces_jointes (id_piece, id_demande) VALUES (1, 1)")
+    base.execute("INSERT INTO pieces_jointes (id_piece_jointe, id_demande, nom_fichier, chemin_fichier) "
+                 "VALUES (1, 1, 'a.pdf', '1_a.pdf')")
     base.commit()
     _jeu_4226(base)
     tables = ("demandes", "pieces_jointes", "utilisateurs", "parametres_app")
