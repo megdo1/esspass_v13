@@ -9,6 +9,7 @@ production.
 | `001_utilisateur_responsable.sql` | Table `utilisateur_responsable` : liste des responsables ES-PASS, gérée depuis l'écran Utilisateurs | `001_utilisateur_responsable_rollback.sql` |
 | `002_reponses_apres_traitement.sql` | Table `reponse_decision`, index partiel `idx_echanges_reponses_v2` et paramètre `reponses_date_depart` : pastille « ↩ Réponse reçue » sur les demandes Traitée/Fermée qui reçoivent un mail | `002_reponses_apres_traitement_rollback.sql` |
 | `003_purge_doublons_mails.sql` | Purge des mails de réponse enregistrés en double par deux collectes (même demande et même Message-ID : le premier est gardé). Les mails supprimés sont copiés dans `echanges_emails_doublons_purges`. Rejouable | `003_purge_doublons_mails_rollback.sql` (remet les mails en place) |
+| `004_purge_doublons_pieces_jointes.sql` | Purge des lignes de pièces jointes enregistrées en double à chaque relecture d'un mail (même demande, nom, taille et Content-ID : la plus ancienne est gardée). Les fichiers ne sont pas effacés. Lignes supprimées copiées dans `pieces_jointes_doublons_purges`. Rejouable | `004_purge_doublons_pieces_jointes_rollback.sql` (remet les lignes en place) |
 
 ## Procédure
 
@@ -32,6 +33,9 @@ signalées ; la requête de modification de cette date est en tête du script.
 **Script 003** : purge de données, sans effet sur le fonctionnement. Il ne supprime que des mails `REPONSE`
 identiques à un mail déjà enregistré pour la même demande (même Message-ID), après les avoir copiés dans
 `echanges_emails_doublons_purges`. À rejouer de temps en temps tant que la collecte crée des doublons.
+
+**Script 004** : purge de données, sans effet sur le fonctionnement : retire les lignes de pièces jointes en double
+(les fichiers restent dans le dossier). À passer une fois ; la collecte 1.3.6 ne crée plus ces doublons.
 
 **Script 001** : Tant que la table `utilisateur_responsable` n'existe pas,
 les listes « Responsable » proposent tous les utilisateurs actifs (comportement d'avant) et la case
