@@ -35,7 +35,7 @@ identiques à un mail déjà enregistré pour la même demande (même Message-ID
 `echanges_emails_doublons_purges`. À rejouer de temps en temps tant que la collecte crée des doublons.
 
 **Script 004** : purge de données, sans effet sur le fonctionnement : retire les lignes de pièces jointes en double
-(les fichiers restent dans le dossier). À passer une fois ; la collecte 1.3.6 ne crée plus ces doublons.
+(les fichiers restent dans le dossier). À passer une fois ; la collecte corrigée (1.3.5) ne crée plus ces doublons.
 
 **Script 001** : Tant que la table `utilisateur_responsable` n'existe pas,
 les listes « Responsable » proposent tous les utilisateurs actifs (comportement d'avant) et la case

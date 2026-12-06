@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ES-PASS - Script 004 : purge des pièces jointes enregistrées en double
 -- =============================================================================
--- Objet     : jusqu'à la version 1.3.6, chaque relecture d'un mail par la collecte (collecte suivante, ou même
+-- Objet     : avant la correction de la collecte (ES-PASS 1.3.5, commit 41e2822), chaque relecture d'un mail par la collecte (collecte suivante, ou même
 --             mail dans la boîte d'un autre utilisateur) réenregistrait ses pièces jointes : une copie du fichier
 --             (nom unique horodaté) et une ligne de plus dans `pieces_jointes`. Le détail d'une demande affiche
 --             alors plusieurs fois la même pièce jointe.
